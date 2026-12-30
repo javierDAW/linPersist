@@ -250,7 +250,7 @@ func (m *Module) collectGenerators(ctx context.Context, logicalDir string, emit 
 			ExecTarget: logical,
 		}
 		core.FillFileMeta(&rec, info)
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdGenerator)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdGenerator)
 		if sum, ok := core.HashFileCapped(filepath.Join(realDir, e.Name()), m.opts.MaxFileSize); ok {
 			rec.ContentSHA256 = sum
 			rec.ContentNormSHA256 = sum
@@ -415,7 +415,7 @@ func (m *Module) processSymlink(ctx context.Context, logical, real string, info 
 	target, err := os.Readlink(real)
 	if err != nil {
 		emit(m.errorEnvelope(logical, info, classifyByLogical(logical), userMode, []core.RecordError{
-			{Field: "locus", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "locus", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -438,8 +438,8 @@ func (m *Module) processSymlink(ctx context.Context, logical, real string, info 
 		// Still emit the symlink as a persistence site; mark as
 		// orphan via signal.
 		rec := m.envelope(logical, info, classifyByLogical(logical), userMode)
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdExternalUnitSymlink)
-		rec.Signals = appendUnique(rec.Signals, core.SignalExecTargetOrphan)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdExternalUnitSymlink)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalExecTargetOrphan)
 		rec.ExecTarget = absTarget
 		emit(rec)
 		return
@@ -450,14 +450,14 @@ func (m *Module) processSymlink(ctx context.Context, logical, real string, info 
 	if targetInfo.Size() > m.opts.MaxFileSize {
 		rec := m.envelope(logical, info, classifyByLogical(logical), userMode)
 		rec.Errors = append(rec.Errors, core.RecordError{Field: "content_sha256", Code: "SIZE_LIMIT"})
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdExternalUnitSymlink)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdExternalUnitSymlink)
 		emit(rec)
 		return
 	}
 	raw, err := core.ReadFileCapped(realTarget, m.opts.MaxFileSize)
 	if err != nil {
 		rec := m.envelope(logical, info, classifyByLogical(logical), userMode)
-		rec.Errors = append(rec.Errors, core.RecordError{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()})
+		rec.Errors = append(rec.Errors, core.RecordError{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()})
 		emit(rec)
 		return
 	}
@@ -471,7 +471,7 @@ func (m *Module) processSymlink(ctx context.Context, logical, real string, info 
 	// class false positive the committee surfaced). Unknown (no provenance)
 	// still fires — absence of an oracle is not evidence of legitimacy.
 	if _, st := m.opts.Provenance.LookupPath(absTarget); st != core.PkgStatusOwned {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdExternalUnitSymlink)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdExternalUnitSymlink)
 	}
 	// External symlinks override exec_target with the target's
 	// resolved path (more useful for the analyst than an ExecStart=
@@ -508,7 +508,7 @@ func (m *Module) emitRegular(ctx context.Context, logical, real string, info os.
 		rec := m.envelope(logical, info, siteClass, userMode)
 		rec.Errors = append(rec.Errors, core.RecordError{Field: "content_sha256", Code: "SIZE_LIMIT"})
 		if isDropin {
-			rec.Signals = appendUnique(rec.Signals, core.SignalSystemdDropin)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdDropin)
 		}
 		emit(rec)
 		return
@@ -516,9 +516,9 @@ func (m *Module) emitRegular(ctx context.Context, logical, real string, info os.
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		rec := m.envelope(logical, info, siteClass, userMode)
-		rec.Errors = append(rec.Errors, core.RecordError{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()})
+		rec.Errors = append(rec.Errors, core.RecordError{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()})
 		if isDropin {
-			rec.Signals = appendUnique(rec.Signals, core.SignalSystemdDropin)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdDropin)
 		}
 		emit(rec)
 		return
@@ -528,7 +528,7 @@ func (m *Module) emitRegular(ctx context.Context, logical, real string, info os.
 	}
 	rec := m.buildRecord(logical, info, siteClass, userMode, raw)
 	if isDropin {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdDropin)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdDropin)
 	}
 	emit(rec)
 }
@@ -545,7 +545,7 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, siteClass string,
 		Locus:             logical,
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex(canon),
-		ContentSnippet:    snippet(string(canon)),
+		ContentSnippet:    core.Snippet(string(canon)),
 		FullExecLine:      string(canon), // Tier-B behavioral scan (ExecStart= lines)
 	}
 	core.FillFileMeta(&rec, info)
@@ -577,10 +577,10 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, siteClass string,
 			}
 			tdelta := m.opts.Now().Sub(ti.ModTime().UTC())
 			if tdelta >= 0 && tdelta < 7*24*time.Hour {
-				rec.Signals = appendUnique(rec.Signals, core.SignalRecentTargetMtime7d)
+				rec.Signals = core.AppendUnique(rec.Signals, core.SignalRecentTargetMtime7d)
 			}
 		case errors.Is(terr, fs.ErrNotExist):
-			rec.Signals = appendUnique(rec.Signals, core.SignalExecTargetOrphan)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalExecTargetOrphan)
 		}
 	}
 	// A packaged interpreter ExecStart (/usr/bin/python3 /opt/x.py) running
@@ -589,56 +589,56 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, siteClass string,
 	// the ownership/integrity asymmetry -- orphan AND owned-but-tampered.
 	if arg, ok := core.InterpreterScriptArg(m.firstExecStartFields(sections)); ok {
 		if _, st := m.opts.Provenance.LookupPath(arg); st == core.PkgStatusOrphan {
-			rec.Signals = appendUnique(rec.Signals, core.SignalInterpreterRunsOrphanScript)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalInterpreterRunsOrphanScript)
 		}
 		if v, ok := m.opts.Provenance.(interface {
 			VerifyPath(string) core.PkgVerifyStatus
 		}); ok {
 			for _, s := range core.TamperSignal(v.VerifyPath(arg)) {
-				rec.Signals = appendUnique(rec.Signals, s)
+				rec.Signals = core.AppendUnique(rec.Signals, s)
 			}
 		}
 	}
 	if m.auxExecUnmanaged(sections) {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdAuxExecUnmanaged)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdAuxExecUnmanaged)
 	}
 	if m.envInjection(sections) {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdEnvInjection)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdEnvInjection)
 	}
 	if hasExec && multi {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdMultiExecStart)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdMultiExecStart)
 	}
 	if hasExec && !resolved && target == "" {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdExecUnresolved)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdExecUnresolved)
 	}
 	if target != "" {
-		if isInterpreterInTmp(target) {
-			rec.Signals = appendUnique(rec.Signals, core.SignalInterpreterInTmp)
+		if core.UnderTmp(target) {
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalInterpreterInTmp)
 		}
 		if isShellInterpreter(target) {
-			rec.Signals = appendUnique(rec.Signals, core.SignalShellIndirect)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalShellIndirect)
 		}
 		if !filepath.IsAbs(target) {
-			rec.Signals = appendUnique(rec.Signals, core.SignalUnqualifiedExecTarget)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalUnqualifiedExecTarget)
 		}
 	}
 
 	// User-mode signal.
 	if userMode {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdUserUnit)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdUserUnit)
 	}
 	// Template-unit signal: the basename has "@" immediately before
 	// the extension (e.g. foo@.service).
 	if isTemplateUnit(logical) {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdTemplateUnit)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdTemplateUnit)
 	}
 	// Install Alias= external signal.
 	if m.hasExternalAlias(sections) {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdInstallAliasExternal)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdInstallAliasExternal)
 	}
 	// getty/agetty/login autologin -- a console/serial credential bypass.
 	if gettyAutologin(sections) {
-		rec.Signals = appendUnique(rec.Signals, core.SignalGettyAutologin)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalGettyAutologin)
 	}
 
 	// Mtime-based signals on the locus file.
@@ -647,19 +647,19 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, siteClass string,
 	delta := now.Sub(mt)
 	switch {
 	case delta >= 0 && delta < 7*24*time.Hour:
-		rec.Signals = appendUnique(rec.Signals, core.SignalRecentMtime7d)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalRecentMtime7d)
 	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		rec.Signals = appendUnique(rec.Signals, core.SignalRecentMtime30d)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalRecentMtime30d)
 	}
 	if info.Mode().Perm()&0o002 != 0 {
-		rec.Signals = appendUnique(rec.Signals, core.SignalWorldWritable)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalWorldWritable)
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
 		// Non-root-owner signal applies only under system loci (any
 		// /etc/, /usr/, /lib/, /run/ prefix). User-mode units under
 		// /home/ /root/ are expected to be non-root-owned.
 		if st.Uid != 0 && isSystemPath(logical) {
-			rec.Signals = appendUnique(rec.Signals, core.SignalNonRootOwner)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalNonRootOwner)
 		}
 	}
 
@@ -670,7 +670,7 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, siteClass string,
 	if edges, relSigs := m.relationEdges(sections, logical); len(edges) > 0 {
 		rec.Relations = edges
 		for _, s := range relSigs {
-			rec.Signals = appendUnique(rec.Signals, s)
+			rec.Signals = core.AppendUnique(rec.Signals, s)
 		}
 	}
 
@@ -853,10 +853,10 @@ func (m *Module) envelope(logical string, info os.FileInfo, siteClass string, us
 		core.FillFileMeta(&rec, info)
 	}
 	if userMode {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdUserUnit)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdUserUnit)
 	}
 	if isTemplateUnit(logical) {
-		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdTemplateUnit)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalSystemdTemplateUnit)
 	}
 	return rec
 }
@@ -1214,15 +1214,6 @@ func stripExecPrefixes(v string) string {
 	return strings.TrimLeft(v, " \t")
 }
 
-func isInterpreterInTmp(p string) bool {
-	for _, prefix := range core.TmpDirs {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 func isShellInterpreter(p string) bool {
 	base := filepath.Base(p)
 	switch base {
@@ -1241,32 +1232,4 @@ func isSystemPath(p string) bool {
 		}
 	}
 	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return "ENOENT"
-	case errors.Is(err, fs.ErrPermission):
-		return "EACCES"
-	default:
-		return "IO_ERROR"
-	}
-}
-
-func appendUnique(sigs []string, name string) []string {
-	for _, s := range sigs {
-		if s == name {
-			return sigs
-		}
-	}
-	return append(sigs, name)
 }

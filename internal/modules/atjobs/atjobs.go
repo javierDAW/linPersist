@@ -170,13 +170,13 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
 	if len(raw) == 0 {
 		rec := m.baseRecord(logical, info)
-		rec.Signals = appendUnique(rec.Signals, core.SignalEmptyFile)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalEmptyFile)
 		emit(rec)
 		return
 	}
@@ -186,7 +186,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	rec := m.baseRecord(logical, info)
 	rec.ContentSHA256 = core.HashHex(raw)
 	rec.ContentNormSHA256 = core.HashHex(canon)
-	rec.ContentSnippet = snippet(string(canon))
+	rec.ContentSnippet = core.Snippet(string(canon))
 	// The spool file itself is the persistence target: atd executes
 	// it as a shell script when the queue time arrives. Same model
 	// as cron.periodic.
@@ -239,32 +239,4 @@ func (m *Module) baseSignals(info os.FileInfo) []string {
 		out = append(out, core.SignalWorldWritable)
 	}
 	return out
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return "ENOENT"
-	case errors.Is(err, fs.ErrPermission):
-		return "EACCES"
-	default:
-		return "IO_ERROR"
-	}
-}
-
-func appendUnique(sigs []string, name string) []string {
-	for _, s := range sigs {
-		if s == name {
-			return sigs
-		}
-	}
-	return append(sigs, name)
 }

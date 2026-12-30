@@ -31,7 +31,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -293,7 +292,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -315,7 +314,7 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, raw string, kind 
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(raw + "\n"),
 		ContentNormSHA256: core.HashHexString(canon + "\n"),
-		ContentSnippet:    snippet(canon),
+		ContentSnippet:    core.Snippet(canon),
 	}
 	core.FillFileMeta(&rec, info)
 	rec.Signals = m.baseSignals(info)
@@ -342,7 +341,7 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, raw string, kind 
 					// vector. The implant pattern is argv[0] being a
 					// shell, an interpreter, or any other binary;
 					// those still surface.
-					rec.Signals = appendUnique(rec.Signals,
+					rec.Signals = core.AppendUnique(rec.Signals,
 						core.SignalKmodInstallDirective)
 					rec.ExecTarget = et
 					if strings.HasPrefix(et, "/") {
@@ -354,7 +353,7 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, raw string, kind 
 				}
 			}
 		case "blacklist":
-			rec.Signals = appendUnique(rec.Signals, core.SignalKmodBlacklistDirective)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalKmodBlacklistDirective)
 		case "options", "softdep":
 			// rest's first token is the module the directive configures;
 			// resolve it to its .ko so a directive referencing a planted,
@@ -368,7 +367,7 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, raw string, kind 
 		// params) scheduled to auto-load at boot. Resolve it to its .ko and
 		// flag the autoload so a non-package .ko (planted LKM) surfaces.
 		if mod, _ := splitFirstToken(canon); mod != "" {
-			rec.Signals = appendUnique(rec.Signals, core.SignalKmodAutoload)
+			rec.Signals = core.AppendUnique(rec.Signals, core.SignalKmodAutoload)
 			m.resolveModuleKO(&rec, mod)
 		}
 	}
@@ -392,48 +391,30 @@ func (m *Module) envelopeRecord(logical string, info os.FileInfo, errs []core.Re
 }
 
 func (m *Module) baseSignals(info os.FileInfo) []string {
-	var out []string
-	now := m.opts.Now()
-	mt := info.ModTime().UTC()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), true)
 }
 
 func (m *Module) execTargetSignals(in []string, target string) []string {
 	out := in
 	if !filepath.IsAbs(target) {
-		out = appendUnique(out, core.SignalUnqualifiedExecTarget)
+		out = core.AppendUnique(out, core.SignalUnqualifiedExecTarget)
 		return out
 	}
-	if isInterpreterInTmp(target) {
-		out = appendUnique(out, core.SignalInterpreterInTmp)
+	if core.UnderTmp(target) {
+		out = core.AppendUnique(out, core.SignalInterpreterInTmp)
 	}
 	if isShellInterpreter(target) {
-		out = appendUnique(out, core.SignalShellIndirect)
+		out = core.AppendUnique(out, core.SignalShellIndirect)
 	}
 	// Orphan / recent-mtime checks on the exec_target file itself.
 	info, err := os.Stat(m.resolve(target))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		out = appendUnique(out, core.SignalExecTargetOrphan)
+		out = core.AppendUnique(out, core.SignalExecTargetOrphan)
 	case err == nil:
 		delta := m.opts.Now().Sub(info.ModTime().UTC())
 		if delta >= 0 && delta < 7*24*time.Hour {
-			out = appendUnique(out, core.SignalRecentTargetMtime7d)
+			out = core.AppendUnique(out, core.SignalRecentTargetMtime7d)
 		}
 	}
 	return out
@@ -516,17 +497,6 @@ func isModprobeSelfCall(argv0 string) bool {
 	return false
 }
 
-func isInterpreterInTmp(p string) bool {
-	switch {
-	case strings.HasPrefix(p, "/tmp/"),
-		strings.HasPrefix(p, "/var/tmp/"),
-		strings.HasPrefix(p, "/dev/shm/"),
-		strings.HasPrefix(p, "/run/shm/"):
-		return true
-	}
-	return false
-}
-
 func isShellInterpreter(p string) bool {
 	base := filepath.Base(p)
 	switch base {
@@ -536,32 +506,4 @@ func isShellInterpreter(p string) bool {
 		return true
 	}
 	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return "ENOENT"
-	case errors.Is(err, fs.ErrPermission):
-		return "EACCES"
-	default:
-		return "IO_ERROR"
-	}
-}
-
-func appendUnique(sigs []string, name string) []string {
-	for _, s := range sigs {
-		if s == name {
-			return sigs
-		}
-	}
-	return append(sigs, name)
 }

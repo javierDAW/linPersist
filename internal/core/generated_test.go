@@ -67,3 +67,32 @@ func TestGeneratedHelper(t *testing.T) {
 		t.Error("absent file accepted")
 	}
 }
+
+func TestWSLGenerator(t *testing.T) {
+	const locus = "/run/systemd/system-generators/wsl-generator"
+	const own = "80 77 0:2 /init /init ro - rootfs rootfs ro\n"
+	for name, tc := range map[string]struct {
+		locus, link, mounts string
+		flagged             bool
+	}{
+		"wsl":            {locus, "/init", own, false},
+		"other name":     {"/run/systemd/system-generators/x", "/init", own, true},
+		"other target":   {locus, "/opt/x", own, true},
+		"regular file":   {locus, "", own, true},
+		"init on disk":   {locus, "/init", "", true},
+		"init bind":      {locus, "/init", "80 77 8:1 /opt/x /init ro - ext4 /dev/sda ro\n", true},
+		"init overmount": {locus, "/init", own + "81 80 8:1 /opt/x /init ro - ext4 /dev/sda ro\n", true},
+	} {
+		r := Record{Locus: tc.locus, ExecTarget: tc.locus, Signals: []string{SignalSystemdGenerator, SignalNonPackagePath}}
+		settleWSLGenerator(&r, func(string) (string, error) {
+			if tc.link == "" {
+				return "", os.ErrInvalid
+			}
+			return tc.link, nil
+		}, func() bool { return isWSLInitMount(strings.NewReader(tc.mounts)) })
+		flagged := strings.Contains(strings.Join(r.Signals, ","), SignalNonPackagePath)
+		if flagged != tc.flagged || r.Signals[0] != SignalSystemdGenerator {
+			t.Errorf("%s: signals %v, want flagged=%v", name, r.Signals, tc.flagged)
+		}
+	}
+}

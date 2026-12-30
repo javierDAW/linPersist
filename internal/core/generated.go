@@ -1,8 +1,11 @@
 package core
 
 import (
+	"io"
+	"os"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // consoleSetupLine matches every line setupcon(1) writes to its cached
@@ -47,4 +50,60 @@ func isGeneratedHelper(path, real string) bool {
 		}
 	}
 	return true
+}
+
+// wslGenerators are the links WSL creates at every boot so that its own init
+// runs as a systemd generator.
+var wslGenerators = map[string]bool{
+	"/run/systemd/system-generators/wsl-generator":    true,
+	"/run/systemd/user-generators/wsl-user-generator": true,
+}
+
+// settleWSLGenerator drops the no-package tell from WSL's own generators. The
+// name is not enough: the locus has to link to /init, and /init has to be the
+// copy WSL mounts from outside the distribution.
+func settleWSLGenerator(rec *Record, readlink func(string) (string, error), wslInit func() bool) {
+	if !wslGenerators[rec.Locus] || rec.ExecTarget != rec.Locus {
+		return
+	}
+	if target, err := readlink(rec.Locus); err != nil || target != "/init" || !wslInit() {
+		return
+	}
+	kept := rec.Signals[:0:0]
+	for _, s := range rec.Signals {
+		if s != SignalNonPackagePath {
+			kept = append(kept, s)
+		}
+	}
+	rec.Signals = kept
+}
+
+// hostHasWSLInit reports whether this is a WSL kernel with WSL's /init.
+var hostHasWSLInit = sync.OnceValue(func() bool {
+	release, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	if err != nil || !strings.Contains(strings.ToLower(string(release)), "microsoft") {
+		return false
+	}
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return isWSLInitMount(f)
+})
+
+// isWSLInitMount reports whether the topmost mount at /init is the single
+// file that WSL shares from its initial root filesystem.
+func isWSLInitMount(mountinfo io.Reader) bool {
+	mounts, err := ParseMountInfo(mountinfo)
+	if err != nil {
+		return false
+	}
+	found := false
+	for _, m := range mounts {
+		if m.Point == "/init" {
+			found = m.FSType == "rootfs" && m.Root == "/init"
+		}
+	}
+	return found
 }

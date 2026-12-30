@@ -42,7 +42,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -211,7 +210,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, siteClass, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -224,7 +223,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 		Locus:             logical,
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex([]byte(canon)),
-		ContentSnippet:    snippet(canon),
+		ContentSnippet:    core.Snippet(canon),
 		FullExecLine:      parsed["Exec"],
 	}
 	core.FillFileMeta(&rec, info)
@@ -288,25 +287,7 @@ func (m *Module) envelopeRecord(logical string, info os.FileInfo, siteClass stri
 }
 
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	now := m.opts.Now()
-	mt := info.ModTime().UTC()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 && isSystemPath(logical) {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), core.IsSystemPath(logical))
 }
 
 // parseService reads the INI-style body of a .service file and
@@ -398,31 +379,4 @@ func extractExecArg0(s string) string {
 		}
 	}
 	return s
-}
-
-func isSystemPath(p string) bool {
-	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }

@@ -50,7 +50,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -230,7 +229,7 @@ func (m *Module) processFile(real string, info os.FileInfo, emit func(core.Recor
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -242,7 +241,7 @@ func (m *Module) processFile(real string, info os.FileInfo, emit func(core.Recor
 		Locus:             logical,
 		ContentSHA256:     sum,
 		ContentNormSHA256: sum,
-		ContentSnippet:    snippet(string(raw)),
+		ContentSnippet:    core.Snippet(string(raw)),
 		// The hook IS the persistence target — the generator runs/sources
 		// it at boot. ExecTarget=self lets provenance flag a non-package
 		// hook and lets Q9/Q12 correlate it like any other exec target.
@@ -279,41 +278,5 @@ func (m *Module) envelopeRecord(logical string, info os.FileInfo, errs []core.Re
 }
 
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	now := m.opts.Now()
-	mt := info.ModTime().UTC()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
+	return core.FileSignals(info, m.opts.Now(), true)
 }

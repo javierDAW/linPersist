@@ -24,7 +24,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -116,25 +115,7 @@ func (m *Module) record(logical, username string, info os.FileInfo) core.Record 
 	return rec
 }
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	mt := info.ModTime().UTC()
-	now := m.opts.Now()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), true)
 }
 
 // perUserSignals fires the linger-specific signal for any username

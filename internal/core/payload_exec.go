@@ -313,6 +313,7 @@ func SettleVendorRecord(rec *Record, p Provenance, resolve func(string) string) 
 	if p == nil || len(rec.Signals) == 0 {
 		return
 	}
+	settleWSLGenerator(rec, os.Readlink, hostHasWSLInit)
 	if _, st := p.LookupPath(rec.Locus); st != PkgStatusOwned || len(VerifyTarget(p, rec.Locus)) > 0 {
 		return
 	}

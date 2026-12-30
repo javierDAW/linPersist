@@ -30,7 +30,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -180,7 +179,7 @@ func (m *Module) collectPreload(ctx context.Context, logical string, emit func(c
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, siteClass, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}, nil))
 		return nil
 	}
@@ -241,7 +240,7 @@ func (m *Module) recordFromPreloadToken(logical string, info os.FileInfo, lineHa
 		Locus:             logical,
 		ContentSHA256:     lineHash,
 		ContentNormSHA256: core.HashHexString(canon),
-		ContentSnippet:    snippet(canon),
+		ContentSnippet:    core.Snippet(canon),
 		ExecTarget:        token,
 	}
 	core.FillFileMeta(&rec, info)
@@ -348,7 +347,7 @@ func (m *Module) processConfFile(ctx context.Context, logical, real string, info
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, siteClass, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}, nil))
 		return
 	}
@@ -419,7 +418,7 @@ func (m *Module) recordFromConfLine(logical string, info os.FileInfo, siteClass 
 		Locus:             logical,
 		ContentSHA256:     lineHash,
 		ContentNormSHA256: core.HashHexString(canon),
-		ContentSnippet:    snippet(canon),
+		ContentSnippet:    core.Snippet(canon),
 	}
 	core.FillFileMeta(&rec, info)
 
@@ -562,25 +561,7 @@ func (m *Module) envelopeRecord(logical string, info os.FileInfo, siteClass stri
 // baseSignals returns the per-file signals that are independent of
 // the line content: recent_mtime_*, world_writable, non_root_owner.
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	mt := info.ModTime().UTC()
-	now := m.opts.Now()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 && isSystemPath(logical) {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), core.IsSystemPath(logical))
 }
 
 // execTargetSignals derives signals from a single exec_target string.
@@ -659,36 +640,4 @@ func (m *Module) targetMtimeRecent(target string) bool {
 	}
 	delta := m.opts.Now().Sub(info.ModTime().UTC())
 	return delta >= 0 && delta < 7*24*time.Hour
-}
-
-// isSystemPath returns true for paths under /etc, /usr, /lib, /bin,
-// /sbin where uid != 0 ownership is anomalous.
-func isSystemPath(p string) bool {
-	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// snippet returns the first 256 bytes of s, byte-truncated.
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-// errnoCode returns the POSIX errno mnemonic for an os error when
-// detectable, otherwise "IO_ERROR".
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }

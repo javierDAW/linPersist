@@ -20,6 +20,7 @@ records than this; the capture itself had 2,559.
 | Go report | 100 | 111,700 | 2 s | 0.4 GB |
 | Go report | 1,000 | 1,117,000 | 22 s | 3.9 GB |
 | DuckDB (`tools/ingest.sh`) | 1,000 | 1,117,000 | 7 s | 2.0 GB |
+| DuckDB (`tools/ingest.sh`) | 5,000 | 5,585,000 | 46 s | 6.0 GB |
 
 Go memory and time both grow about tenfold for ten times the records, so
 10,000 hosts would need about 39 GB (extrapolated, not run).
@@ -33,7 +34,8 @@ capture. Do not compare the two runs number by number.
   `WARNING` from 1,000 hosts on and points to the DuckDB path.
 - **DuckDB (`tools/ingest.sh`, `tools/stack_demo.sql`)** for larger fleets.
   It is columnar and can spill to disk. Bundle the `duckdb` CLI in the
-  engagement kit for them. Not measured past 1,000 hosts.
+  engagement kit for them. 5,000 hosts (5.9 GB of NDJSON) ran on the 7 GB
+  machine above; larger fleets were not measured.
 
 ## If you need the Go report past the ceiling
 

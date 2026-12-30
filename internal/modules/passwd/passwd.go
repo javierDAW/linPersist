@@ -23,7 +23,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -279,7 +278,7 @@ func (m *Module) readFile(ctx context.Context, logical, siteClass string, emit f
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, siteClass, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return nil, info, nil
 	}
@@ -297,7 +296,7 @@ func (m *Module) recordFromPasswdUser(logical string, info os.FileInfo, pu passw
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(pu.raw),
 		ContentNormSHA256: core.HashHexString(pu.raw),
-		ContentSnippet:    snippet(pu.raw),
+		ContentSnippet:    core.Snippet(pu.raw),
 		ExecTarget:        pu.shell,
 	}
 	core.FillFileMeta(&rec, info)
@@ -330,7 +329,7 @@ func (m *Module) recordFromShadow(logical string, info os.FileInfo, se shadowEnt
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(se.canon),
 		ContentNormSHA256: core.HashHexString(se.canon),
-		ContentSnippet:    snippet(se.canon),
+		ContentSnippet:    core.Snippet(se.canon),
 	}
 	core.FillFileMeta(&rec, info)
 	signals := m.baseSignals(info, logical)
@@ -349,7 +348,7 @@ func (m *Module) recordFromGroup(logical string, info os.FileInfo, ge groupEntry
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(ge.raw),
 		ContentNormSHA256: core.HashHexString(ge.canon),
-		ContentSnippet:    snippet(ge.canon),
+		ContentSnippet:    core.Snippet(ge.canon),
 	}
 	core.FillFileMeta(&rec, info)
 	signals := m.baseSignals(info, logical)
@@ -380,7 +379,7 @@ func (m *Module) recordFromGshadow(logical string, info os.FileInfo, ge gshadowE
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(ge.canon),
 		ContentNormSHA256: core.HashHexString(ge.canon),
-		ContentSnippet:    snippet(ge.canon),
+		ContentSnippet:    core.Snippet(ge.canon),
 	}
 	core.FillFileMeta(&rec, info)
 	rec.Signals = core.DedupSignals(m.baseSignals(info, logical))
@@ -402,25 +401,7 @@ func (m *Module) envelopeRecord(logical string, info os.FileInfo, siteClass stri
 	return rec
 }
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	mt := info.ModTime().UTC()
-	now := m.opts.Now()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 && isSystemPath(logical) {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), core.IsSystemPath(logical))
 }
 
 func (m *Module) execTargetSignals(target string) []string {
@@ -452,30 +433,4 @@ func (m *Module) targetMtimeRecent(target string) bool {
 	}
 	delta := m.opts.Now().Sub(info.ModTime().UTC())
 	return delta >= 0 && delta < 7*24*time.Hour
-}
-
-func isSystemPath(p string) bool {
-	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }

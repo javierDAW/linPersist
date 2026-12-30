@@ -182,7 +182,7 @@ func (m *Module) recordFor(logical string, info fs.FileInfo, raw []byte) core.Re
 		Locus:             logical,
 		ContentSHA256:     sum,
 		ContentNormSHA256: sum, // raw hash IS the LFA pivot here
-		ContentSnippet:    snippet(string(raw)),
+		ContentSnippet:    core.Snippet(string(raw)),
 	}
 	core.FillFileMeta(&rec, info)
 	rec.Signals = core.DedupSignals(m.coIndicators(info))
@@ -217,12 +217,4 @@ func isWebScript(name string) bool {
 	// caller already restricts to docroots, but the extension set for CGI
 	// is broad, so gate it on the conventional cgi-bin marker via name.
 	return ext == ".cgi"
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
 }

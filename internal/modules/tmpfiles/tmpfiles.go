@@ -33,7 +33,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -138,7 +137,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	}
 	body, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
-		emit(m.envelope(logical, info, []core.RecordError{{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()}}))
+		emit(m.envelope(logical, info, []core.RecordError{{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()}}))
 		return
 	}
 	sc := core.NewLineScanner(body)
@@ -174,7 +173,7 @@ func (m *Module) recordFromLine(logical string, info os.FileInfo, raw string) co
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(raw),
 		ContentNormSHA256: core.HashHexString(canon),
-		ContentSnippet:    snippet(canon),
+		ContentSnippet:    core.Snippet(canon),
 	}
 	fields := parseFields(canon)
 	// NOTE (v0.3.0 calibration): we used to assign fields[1] (the
@@ -210,25 +209,7 @@ func (m *Module) envelope(logical string, info os.FileInfo, errs []core.RecordEr
 	return rec
 }
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	mt := info.ModTime().UTC()
-	now := m.opts.Now()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 && isSystemPath(logical) {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), isSystemPath(logical))
 }
 
 // directiveSignals fires module-specific signals from the parsed
@@ -367,23 +348,6 @@ func isSystemPath(p string) bool {
 		}
 	}
 	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }
 
 // persistenceLoci are paths that something executes or trusts. A directive
