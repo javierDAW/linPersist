@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them recorded the packaged wrapper and raised nothing.
 - Files are read with `O_NOATIME` when permitted.
 - Peak memory is about a fifth lower.
+- Go 1.27.5 builds the CI and release binaries (was 1.23), and building from
+  source needs Go 1.26 or later. Binaries now need Linux 3.2 or later, so
+  RHEL/CentOS 6 (2.6.32) is no longer supported.
 - GitHub Actions are pinned by commit, Go by patch version, and the DuckDB
   download is checked against its SHA-256.
 - `payload_under_tmp_via_persistence` fires when the payload exists too; it

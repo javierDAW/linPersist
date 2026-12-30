@@ -9,7 +9,7 @@
 # Run from the repository root:
 #   ./tools/portability_test.sh
 #
-# Requires: Go 1.22+, bash, file, readelf, ldd (any of glibc / musl).
+# Requires: Go 1.26+, bash, file, readelf, ldd (any of glibc / musl).
 
 set -euo pipefail
 

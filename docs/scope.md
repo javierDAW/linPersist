@@ -113,7 +113,7 @@ no other significant load:
 | Metric | Value |
 |---|---|
 | Wall-clock per invocation | < 1 second on a typical host (`< 5s` worst case on hosts with very large `/usr/bin` and slow rpm) |
-| Resident memory peak | about 85 MB on a host with a large package database (measured on Ubuntu 24.04, Go 1.23), most of it the package index; under 20 MB with `--no-provenance` |
+| Resident memory peak | about 80 MB on a host with a large package database (measured on Ubuntu 24.04, Go 1.27), most of it the package index; under 20 MB with `--no-provenance` |
 | CPU | One core, < 10 % during the run |
 | Disk reads | bounded by the size of inspected files (typically < 100 MB total per host) |
 | Disk writes | 0 (or `--output` size, if used) |

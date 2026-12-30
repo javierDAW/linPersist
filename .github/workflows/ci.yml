@@ -28,9 +28,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          # Exact patch, so a CI result can be reproduced. Go 1.23 no longer
-          # gets security fixes: bump it here and in release.yml together.
-          go-version: '1.23.12'
+          # Exact patch, so a CI result can be reproduced. A Go line gets
+          # fixes for about a year: bump it here and in release.yml together.
+          go-version: '1.27.5'
           check-latest: false
 
       - name: Cache modules
@@ -81,9 +81,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          # Exact patch, so a CI result can be reproduced. Go 1.23 no longer
-          # gets security fixes: bump it here and in release.yml together.
-          go-version: '1.23.12'
+          # Exact patch, so a CI result can be reproduced. A Go line gets
+          # fixes for about a year: bump it here and in release.yml together.
+          go-version: '1.27.5'
           check-latest: false
 
       - name: Install DuckDB CLI
