@@ -142,7 +142,7 @@ matrix-sync-verify:
 # Output: dist/$(KIT_NAME).tar.gz
 #
 # The target fails loudly if the docs are missing so the kit never
-# ships incomplete. Re-build with `make engagement-kit VERSION=v0.5.0`.
+# ships incomplete. Re-build with `make engagement-kit VERSION=v0.6.0`.
 engagement-kit:
 	@[ -f docs/client-runbook.md ] || { echo "ERR: docs/client-runbook.md missing"; exit 1; }
 	@[ -f docs/scope.md ]          || { echo "ERR: docs/scope.md missing"; exit 1; }
