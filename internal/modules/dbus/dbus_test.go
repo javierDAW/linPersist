@@ -107,7 +107,9 @@ func TestCollect_EtcOverrideAlsoWalked(t *testing.T) {
 	}
 }
 
-// TestCollect_NonServiceFilesIgnored: only *.service files emit.
+// TestCollect_NonServiceFilesIgnored: only *.service files emit. A dotfile
+// ending in .service does emit: dbus-daemon filters on the suffix alone, so
+// skipping it would hide a loadable activation file.
 func TestCollect_NonServiceFilesIgnored(t *testing.T) {
 	root := t.TempDir()
 	writeService(t, root, "/usr/share/dbus-1/system-services", "README", "ignore me\n")
@@ -117,8 +119,8 @@ func TestCollect_NonServiceFilesIgnored(t *testing.T) {
 		"[D-BUS Service]\nExec=/bin/true\n")
 	m := New(Options{Root: root})
 	recs := collect(t, m)
-	if len(recs) != 1 {
-		t.Fatalf("want 1 record (only real.service), got %d: %+v", len(recs), recs)
+	if len(recs) != 2 {
+		t.Fatalf("want 2 records (real.service, .hidden.service), got %d: %+v", len(recs), recs)
 	}
 }
 

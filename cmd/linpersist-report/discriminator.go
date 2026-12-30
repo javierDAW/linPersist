@@ -111,16 +111,21 @@ var siteClassDisc = map[string]discClass{
 	// initramfs
 	"boot.initramfs.hook": discStructural,
 	// confexec
-	"mail.aliases":     discStructural,
-	"incron.d":         discStructural,
-	"logrotate.d":      discStructural,
-	"pkgmgr.hook":      discStructural,
-	"sudo.conf.plugin": discStructural,
-	"nss.nsswitch":     discStructural,
-	"environment.d":    discStructural,
-	"xsession.d":       discStructural,
-	"maintscript.dpkg": discStructural,
-	"php.ini":          discStructural,
+	"mail.aliases":        discStructural,
+	"incron.d":            discStructural,
+	"git.hookspath":       discStructural,
+	"logrotate.d":         discStructural,
+	"pkgmgr.hook":         discStructural,
+	"sudo.conf.plugin":    discStructural,
+	"nss.nsswitch":        discStructural,
+	"environment.d":       discStructural,
+	"xsession.d":          discStructural,
+	"maintscript.dpkg":    discStructural,
+	"php.ini":             discStructural,
+	"systemd.managerconf": discStructural,
+	"xinetd.d":            discStructural,
+	// mounts
+	"mount.shadow": discStructural,
 	// runtimeinit
 	"runtime.python": discStructural,
 	// pkgrepo

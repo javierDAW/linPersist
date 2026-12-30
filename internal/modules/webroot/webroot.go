@@ -116,7 +116,7 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 			}
 			seen[real] = struct{}{}
 			info, ierr := d.Info()
-			if ierr != nil || info.Size() > m.opts.MaxFileSize {
+			if ierr != nil {
 				return nil
 			}
 			// ZERO-FP-BY-CONSTRUCTION GATE: emit ONLY when a co-indicator
@@ -133,6 +133,15 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 				return nil
 			}
 			raw, rerr := core.ReadFileCapped(real, m.opts.MaxFileSize)
+			if errors.Is(rerr, core.ErrFileTooLarge) {
+				// A padded webshell must not vanish from the output.
+				rec := m.recordFor(m.logicalize(real), info, nil)
+				rec.ContentSHA256, rec.ContentNormSHA256 = "", ""
+				rec.Errors = []core.RecordError{{Field: "content_sha256", Code: "SIZE_LIMIT"}}
+				emit(rec)
+				emitted++
+				return nil
+			}
 			if rerr != nil || len(raw) == 0 {
 				return nil
 			}

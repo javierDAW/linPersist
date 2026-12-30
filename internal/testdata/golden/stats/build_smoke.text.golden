@@ -10,15 +10,15 @@ Overview
   site_classes:              6
   Q1 singletons:             6
   Q4 implant hits:           0
-  Q7 roll-call:              0
+  Q7 roll-call:              2
     critical:                0
-    high:                    0
+    high:                    2
     medium:                  0
     low:                     0
     info:                    0
   Q8 mtime spikes:           0
   Q11 orphan outside tmp:    2
-  MITRE coverage:            1/29 surfacing, 28 dormant (7 gap, 21 silent)
+  MITRE coverage:            1/30 surfacing, 29 dormant (7 gap, 22 silent)
   Q12 basename clusters:     0
 
 LFA stacking histogram
@@ -58,7 +58,7 @@ OS distribution
   ubuntu  3      7
   debian  1      3
 
-MITRE ATT&CK coverage (1/29 surfacing, 28 dormant (7 gap, 21 silent))
+MITRE ATT&CK coverage (1/30 surfacing, 29 dormant (7 gap, 22 silent))
 ---------------------------------------------------------------------
 Techniques declared in matrix.yaml cross-referenced with live records.
 surfacing             = at least one record carries the technique ID.
@@ -86,9 +86,9 @@ dormant_module_silent = no covering module emitted any record fleet-wide,
   T1195.001  dormant_module_silent  0        0      pkgrepo.apt, pkgrepo.yum
   T1542      dormant_module_silent  0        0      boot.initramfs.hook
   T1542.003  dormant_module_silent  0        0      kernel.grub.config, kernel.grub.dropin
-  T1543      dormant_module_silent  0        0      cloudinit.config, cloudinit.script, dbus.session, dbus.system
+  T1543      dormant_module_silent  0        0      cloudinit.config, cloudinit.script, dbus.session, dbus.system, xinetd.d
   T1543.005  dormant_module_silent  0        0      k8s.static-pod
-  T1546      dormant_module_silent  0        0      logrotate.d, network.dispatchers, php.ini, runtime.python, systemd.linger, udev
+  T1546      dormant_module_silent  0        0      git.hookspath, logrotate.d, network.dispatchers, php.ini, runtime.python, systemd.linger, udev
   T1546.016  dormant_module_silent  0        0      maintscript.dpkg, pkgmgr.hook
   T1547      dormant_module_silent  0        0      cloudinit.config, cloudinit.script
   T1547.006  dormant_module_silent  0        0      kmod
@@ -98,8 +98,9 @@ dormant_module_silent = no covering module emitted any record fleet-wide,
   T1548.003  dormant_module_silent  0        0      sudoers
   T1556      dormant_module_silent  0        0      nss.nsswitch, sshd.config
   T1556.003  dormant_module_silent  0        0      pam
+  T1564.013  dormant_module_silent  0        0      mount.shadow
   T1574      dormant_module_silent  0        0      sudo.conf.plugin
-  T1574.006  dormant_module_silent  0        0      environment.d, ldso.conf, ldso.confd, ldso.preload
+  T1574.006  dormant_module_silent  0        0      environment.d, ldso.conf, ldso.confd, ldso.preload, systemd.managerconf
 
 Signal distribution (fleet-wide)
 --------------------------------
@@ -175,11 +176,13 @@ Identical NON-PACKAGE payload across >=2 hosts (worm pattern); packaged fleet bi
 
   no rows
 
-Q7 · Implant roll-call (0)
+Q7 · Implant roll-call (2)
 --------------------------
 Cross-cutting union: every record matching any canonical implant pattern.
 
-  no rows
+  severity  host  module  site_class  locus                exec_target      matched_detections                 triage_signals
+  high      h2    cron    cron.d      /etc/cron.d/implant  /tmp/payload.sh  payload_under_tmp_via_persistence  interpreter_in_tmp,non_package_path
+  high      h3    cron    cron.d      /etc/cron.d/implant  /tmp/payload.sh  payload_under_tmp_via_persistence  interpreter_in_tmp,non_package_path
 
 Q8 · Recent-mtime concentration (0)
 -----------------------------------

@@ -25,8 +25,8 @@ func TestExternalSymlinkProvenanceGate(t *testing.T) {
 		}
 	}
 	unit := "[Service]\nExecStart=/usr/bin/true\n"
-	write("opt/vendor/legit.service", unit)   // OWNED vendor external unit
-	write("opt/evil/payload.service", unit)   // non-package attacker unit
+	write("opt/vendor/legit.service", unit) // OWNED vendor external unit
+	write("opt/evil/payload.service", unit) // non-package attacker unit
 	wants := filepath.Join(root, "etc/systemd/system/multi-user.target.wants")
 	if err := os.MkdirAll(wants, 0o755); err != nil {
 		t.Fatal(err)

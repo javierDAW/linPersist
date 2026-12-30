@@ -1,0 +1,4 @@
+# Goldens, embedded assets and sync gates compare bytes: never convert EOLs.
+* text=auto eol=lf
+*.png binary
+*.gz binary

@@ -203,7 +203,7 @@ func TestParseLine_UserSpecALL(t *testing.T) {
 	if pl.kind != lineUserSpec {
 		t.Fatalf("kind: %v", pl.kind)
 	}
-	if !hasAllCommands(pl.canon) {
+	if !hasAllCommands(pl) {
 		t.Fatal("hasAllCommands should be true")
 	}
 }
@@ -213,10 +213,10 @@ func TestParseLine_NoPasswdImplant(t *testing.T) {
 	if pl.kind != lineUserSpec {
 		t.Fatalf("kind: %v", pl.kind)
 	}
-	if !hasNoPasswd(pl.canon) {
+	if !hasNoPasswd(pl) {
 		t.Fatal("hasNoPasswd should be true")
 	}
-	if !hasAllCommands(pl.canon) {
+	if !hasAllCommands(pl) {
 		t.Fatal("hasAllCommands should be true")
 	}
 }
@@ -242,7 +242,7 @@ func TestNopasswdGtfobin(t *testing.T) {
 	}
 	for _, tc := range cases {
 		pl := parseLine(tc.line)
-		got := nopasswdGtfobin(pl.canon)
+		got := nopasswdGtfobin(pl)
 		if got != tc.want {
 			t.Errorf("nopasswdGtfobin(%q) = %v; want %v (canon=%q)", tc.line, got, tc.want, pl.canon)
 		}
@@ -297,7 +297,7 @@ func TestHasAllCommands_NotALLAlias(t *testing.T) {
 	// "ADMINS ALL=NOPASSWD: UPDATES" -- the only ALL is in the host
 	// position, not commands. Must not fire.
 	pl := parseLine("ADMINS ALL = NOPASSWD: UPDATES")
-	if hasAllCommands(pl.canon) {
+	if hasAllCommands(pl) {
 		t.Fatal("UPDATES should not be treated as ALL")
 	}
 }
@@ -306,3 +306,93 @@ func TestHasAllCommands_NotALLAlias(t *testing.T) {
 // hash on. Catches drift if anyone changes strings.HasSuffix in
 // dropSignal etc.
 var _ = strings.HasPrefix
+
+func signalsFor(line string) []string {
+	pl := parseLine(line)
+	var out []string
+	if authenticateDisabled(pl) {
+		out = append(out, "noauth")
+	}
+	if hasNoPasswd(pl) {
+		out = append(out, "nopasswd")
+	}
+	if hasAllCommands(pl) {
+		out = append(out, "all")
+	}
+	if nopasswdGtfobin(pl) {
+		out = append(out, "gtfo")
+	}
+	return out
+}
+
+// Every line here is accepted by sudo; the spelling must not matter.
+func TestGrantSpellings(t *testing.T) {
+	for line, want := range map[string]string{
+		"eve ALL=(ALL) NOPASSWD:ALL":                      "nopasswd all",
+		"eve ALL=(ALL:ALL) NOPASSWD : ALL":                "nopasswd all",
+		"#1000 ALL=(ALL) NOPASSWD: ALL":                   "nopasswd all",
+		"eve ALL=(root,adm) NOPASSWD:SETENV: ALL":         "nopasswd all",
+		"eve ALL=(ALL) /bin/ls, NOPASSWD: ALL":            "nopasswd all",
+		"eve ALL=(ALL) NOPASSWD: /bin/ls, (root) ALL":     "nopasswd all",
+		"eve ALL=NOPASSWD: ALL # ticket 42":               "nopasswd all",
+		"eve web=/bin/ls : db=NOPASSWD: ALL":              "nopasswd all",
+		"eve ALL=(ALL) CWD=/ NOPASSWD: ALL":               "nopasswd all",
+		"Defaults:eve !authenticate":                      "noauth",
+		"Defaults env_reset, !authenticate":               "noauth",
+		"Defaults !authenticated_x":                       "",
+		"eve ALL=(ALL) NOPASSWD: /bin/bash":               "nopasswd gtfo",
+		"eve ALL=(ALL) NOPASSWD: /bin/sh /opt/b.sh":       "nopasswd",
+		"eve ALL=(ALL) NOPASSWD: /usr/bin/python3.11":     "nopasswd gtfo",
+		"eve ALL=NOPASSWD: /bin/ls, PASSWD: /usr/bin/vim": "nopasswd",
+		"eve ALL=(ALL) ALL":                               "all",
+		"eve ALL=(ALL) /bin/ls, !ALL":                     "",
+		"# eve ALL=(ALL) NOPASSWD: ALL":                   "",
+	} {
+		if got := strings.Join(signalsFor(line), " "); got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+}
+
+func writeSudoers(t *testing.T, root, path, body string) {
+	t.Helper()
+	full := filepath.Join(root, path)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(body), 0o440); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Includes are followed wherever they point, once; continuations are joined;
+// a symlinked drop-in is read.
+func TestCollectFollowsPolicy(t *testing.T) {
+	root := t.TempDir()
+	writeSudoers(t, root, "etc/sudoers",
+		"@include /opt/.policy\n#includedir\t/srv/sudo.d\n@includedir /etc/sudoers.d\neve ALL=(ALL) \\\n  NOPASSWD: ALL\n")
+	writeSudoers(t, root, "opt/.policy", "a ALL=(ALL) ALL\n@include /etc/sudoers\n")
+	writeSudoers(t, root, "srv/sudo.d/x", "b ALL=(ALL) ALL\n")
+	writeSudoers(t, root, "opt/real", "c ALL=(ALL) ALL\n")
+	if err := os.MkdirAll(filepath.Join(root, "etc/sudoers.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../opt/real", filepath.Join(root, "etc/sudoers.d/link")); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	err := New(Options{Root: root}).Collect(context.Background(), func(r core.Record) {
+		got[r.Locus]++
+		if strings.HasPrefix(r.ContentSnippet, "eve") && r.ContentSnippet != "eve ALL=(ALL) NOPASSWD: ALL" {
+			t.Errorf("continuation not joined: %q", r.ContentSnippet)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for locus, n := range map[string]int{"/etc/sudoers": 4, "/opt/.policy": 2, "/srv/sudo.d/x": 1, "/etc/sudoers.d/link": 1} {
+		if got[locus] != n {
+			t.Errorf("%s: %d records, want %d (all: %v)", locus, got[locus], n, got)
+		}
+	}
+}

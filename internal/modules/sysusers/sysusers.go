@@ -28,14 +28,13 @@
 package sysusers
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -50,6 +49,8 @@ const (
 
 var loci = []string{
 	"/etc/sysusers.d",
+	"/run/sysusers.d",
+	"/usr/local/lib/sysusers.d",
 	"/usr/lib/sysusers.d",
 }
 
@@ -84,7 +85,7 @@ func (m *Module) SiteClasses() []string { return []string{siteClass} }
 
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
-	for _, dir := range loci {
+	for _, dir := range core.DistinctDirs(m.resolve, loci) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -121,7 +122,7 @@ func (m *Module) collectDir(ctx context.Context, logicalDir string, emit func(co
 		}
 		logical := filepath.Join(logicalDir, name)
 		realPath := filepath.Join(realDir, name)
-		info, err := os.Lstat(realPath)
+		info, err := core.StatLocus(realPath)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
@@ -135,14 +136,12 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 		emit(m.envelope(logical, info, []core.RecordError{{Field: "content_sha256", Code: "SIZE_LIMIT"}}))
 		return
 	}
-	f, err := core.OpenRegularNoBlock(real)
+	body, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelope(logical, info, []core.RecordError{{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()}}))
 		return
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(io.LimitReader(f, m.opts.MaxFileSize))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(body)
 	any := false
 	for sc.Scan() {
 		if ctx.Err() != nil {
@@ -218,18 +217,19 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 
 // directiveSignals fires module-specific signals based on parsed
 // fields. Format: type name id "gecos" home shell.
-// We fire sysusers_uid_zero when type==u AND id=="0" AND name!="root".
+// We fire sysusers_uid_zero for a "u" line (or "u!", a locked account) whose
+// id is 0 ("0", "0:0", "0:group") and whose name is not root.
 func directiveSignals(fields []string) []string {
 	var out []string
 	if len(fields) < 3 {
 		return out
 	}
-	if fields[0] != "u" {
+	if fields[0] != "u" && fields[0] != "u!" {
 		return out
 	}
 	name := fields[1]
-	id := fields[2]
-	if id == "0" && name != "root" {
+	id, _, _ := strings.Cut(fields[2], ":")
+	if n, err := strconv.Atoi(id); err == nil && n == 0 && name != "root" {
 		out = append(out, core.SignalSysusersUIDZero)
 	}
 	return out

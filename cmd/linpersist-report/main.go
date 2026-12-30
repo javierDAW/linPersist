@@ -49,6 +49,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"flag"
 	"fmt"
 	"io"
@@ -65,15 +67,15 @@ var (
 
 func main() {
 	var (
-		input     string
-		output    string
-		format    string
-		host      string
-		diffPath  string
-		colorM    string
-		title     string
-		showVer   bool
-		peerFloor int
+		input       string
+		output      string
+		format      string
+		host        string
+		diffPath    string
+		colorM      string
+		title       string
+		showVer     bool
+		peerFloor   int
 		expectHosts string
 	)
 	flag.StringVar(&input, "i", "", "input: directory of *.ndjson files OR a single .ndjson file")
@@ -115,6 +117,29 @@ func main() {
 		os.Exit(2)
 	}
 
+	switch colorM {
+	case "auto", "on", "off":
+	case "true":
+		colorM = "on"
+	case "false":
+		colorM = "off"
+	default:
+		fmt.Fprintf(os.Stderr, "linpersist-report: unknown -color %q (want auto|on|off)\n", colorM)
+		os.Exit(2)
+	}
+	if peerFloor < 1 {
+		fmt.Fprintln(os.Stderr, "linpersist-report: -peer-floor must be at least 1")
+		os.Exit(2)
+	}
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "linpersist-report: unexpected argument %q\n", flag.Arg(0))
+		os.Exit(2)
+	}
+	if diffPath != "" && host != "" {
+		fmt.Fprintln(os.Stderr, "linpersist-report: -diff and -host are mutually exclusive")
+		os.Exit(2)
+	}
+
 	res, err := load(input)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "linpersist-report: %v\n", err)
@@ -123,6 +148,12 @@ func main() {
 	fmt.Fprintf(os.Stderr,
 		"linpersist-report: loaded %d records from %d file(s); %d malformed lines skipped\n",
 		len(res.Records), len(res.Files), res.Skipped)
+	if res.NewerSchema > 0 {
+		fmt.Fprintf(os.Stderr,
+			"linpersist-report: WARNING: %d record(s) use a schema_version newer than %d; upgrade linpersist-report\n",
+			res.NewerSchema, core.SchemaVersion)
+	}
+	disambiguateHosts(res.Records)
 
 	// Scale guard. The Go report holds the whole fleet in one in-RAM slice
 	// and some queries are super-linear, so it does NOT scale to the "tens
@@ -142,10 +173,6 @@ func main() {
 	// res (curr). Renders a stand-alone diff summary; the regular
 	// Q1..Q11 report is suppressed in this mode.
 	if diffPath != "" {
-		if host != "" {
-			fmt.Fprintln(os.Stderr, "linpersist-report: -diff and -host are mutually exclusive")
-			os.Exit(2)
-		}
 		prevRes, perr := load(diffPath)
 		if perr != nil {
 			fmt.Fprintf(os.Stderr, "linpersist-report: load prev: %v\n", perr)
@@ -154,35 +181,14 @@ func main() {
 		fmt.Fprintf(os.Stderr,
 			"linpersist-report: prev: %d records from %d file(s); %d malformed lines skipped\n",
 			len(prevRes.Records), len(prevRes.Files), prevRes.Skipped)
+		disambiguateHosts(prevRes.Records)
 		ds := ComputeDiff(prevRes.Records, res.Records)
-		var out io.Writer = os.Stdout
-		var outFile *os.File
-		if output != "" {
-			f, ferr := os.Create(output)
-			if ferr != nil {
-				fmt.Fprintf(os.Stderr, "linpersist-report: create %s: %v\n", output, ferr)
-				os.Exit(1)
+		writeReport(output, append(prevRes.Files, res.Files...), func(out io.Writer) error {
+			if format == "text" {
+				return renderDiffText(out, ds, title, resolveColor(colorM, output))
 			}
-			defer f.Close()
-			out = f
-			outFile = f
-		}
-		switch format {
-		case "html":
-			if rerr := renderDiffHTML(out, ds, title); rerr != nil {
-				fmt.Fprintf(os.Stderr, "linpersist-report: render diff html: %v\n", rerr)
-				os.Exit(1)
-			}
-		case "text":
-			useColor := resolveColor(colorM, out, outFile)
-			if rerr := renderDiffText(out, ds, title, useColor); rerr != nil {
-				fmt.Fprintf(os.Stderr, "linpersist-report: render diff text: %v\n", rerr)
-				os.Exit(1)
-			}
-		}
-		if output != "" {
-			fmt.Fprintf(os.Stderr, "linpersist-report: wrote %s\n", output)
-		}
+			return renderDiffHTML(out, ds, title)
+		})
 		return
 	}
 
@@ -219,47 +225,54 @@ func main() {
 		}
 	}
 
-	var out io.Writer = os.Stdout
-	var outFile *os.File
-	if output != "" {
-		f, err := os.Create(output)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "linpersist-report: create %s: %v\n", output, err)
-			os.Exit(1)
+	writeReport(output, res.Files, func(out io.Writer) error {
+		color := resolveColor(colorM, output)
+		switch {
+		case format == "text" && dossier != nil:
+			return renderHostText(out, dossier, title, color)
+		case format == "text":
+			return renderText(out, report, title, color)
+		case dossier != nil:
+			return renderHost(out, dossier, title)
 		}
-		defer f.Close()
-		out = f
-		outFile = f
-	}
+		return render(out, report, title)
+	})
+}
 
-	switch format {
-	case "html":
-		var err error
-		if dossier != nil {
-			err = renderHost(out, dossier, title)
-		} else {
-			err = render(out, report, title)
+// writeReport renders to output, or to stdout when it is empty, and exits
+// on failure. A file is rendered in memory first, so an error never leaves
+// half a report behind, and it may not replace one of the inputs: those are
+// evidence.
+func writeReport(output string, inputs []string, render func(io.Writer) error) {
+	fail := func(err error) {
+		fmt.Fprintf(os.Stderr, "linpersist-report: %v\n", err)
+		os.Exit(1)
+	}
+	if output == "" {
+		w := bufio.NewWriter(os.Stdout)
+		if err := render(w); err != nil {
+			fail(fmt.Errorf("render: %w", err))
 		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "linpersist-report: render: %v\n", err)
-			os.Exit(1)
+		if err := w.Flush(); err != nil {
+			fail(err)
 		}
-	case "text":
-		useColor := resolveColor(colorM, out, outFile)
-		var err error
-		if dossier != nil {
-			err = renderHostText(out, dossier, title, useColor)
-		} else {
-			err = renderText(out, report, title, useColor)
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "linpersist-report: render: %v\n", err)
-			os.Exit(1)
+		return
+	}
+	if oi, err := os.Stat(output); err == nil {
+		for _, in := range inputs {
+			if ii, err := os.Stat(in); err == nil && os.SameFile(oi, ii) {
+				fail(fmt.Errorf("refusing to overwrite the input file %s", in))
+			}
 		}
 	}
-	if output != "" {
-		fmt.Fprintf(os.Stderr, "linpersist-report: wrote %s\n", output)
+	var buf bytes.Buffer
+	if err := render(&buf); err != nil {
+		fail(fmt.Errorf("render: %w", err))
 	}
+	if err := os.WriteFile(output, buf.Bytes(), 0o600); err != nil {
+		fail(err)
+	}
+	fmt.Fprintf(os.Stderr, "linpersist-report: wrote %s\n", output)
 }
 
 // printHostCandidates writes a friendly "did you mean?" listing to w.
@@ -291,14 +304,14 @@ func printHostCandidates(w io.Writer, hosts []string) {
 //   - "auto" -> emit only when stdout is a TTY AND no -o file was set.
 //     Piping to a file via -o or via shell redirection produces a
 //     clean text artefact suitable for ticket attachments.
-func resolveColor(mode string, out io.Writer, outFile *os.File) bool {
+func resolveColor(mode, output string) bool {
 	switch mode {
 	case "on":
 		return true
 	case "off":
 		return false
 	case "auto":
-		if outFile != nil {
+		if output != "" {
 			return false
 		}
 		return isTTY(os.Stdout)
@@ -322,7 +335,7 @@ func pickAgentVersion(records []core.Record) string {
 	var best string
 	var bestN int
 	for v, n := range counts {
-		if n > bestN {
+		if n > bestN || n == bestN && v > best {
 			best, bestN = v, n
 		}
 	}

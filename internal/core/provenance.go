@@ -489,6 +489,11 @@ func (r *Resolver) LookupPath(path string) (string, PkgStatus) {
 		if pkg, ok := r.pathMap[resolved]; ok {
 			return pkg, PkgStatusOwned
 		}
+		for _, alt := range usrMergeAlternates(resolved) {
+			if pkg, ok := r.pathMap[alt]; ok {
+				return pkg, PkgStatusOwned
+			}
+		}
 	}
 	return "", PkgStatusOrphan
 }
@@ -552,11 +557,11 @@ func (r *Resolver) PackageManager() PackageManager { return r.pkgMgr }
 // oracle was fully built vs. blind (no package manager) vs. degraded (build
 // failed or timed out — every exec_target then resolves Unknown/Error).
 const (
-	RegimeOwnedDBPresent  = "owned-db-present"  // pkg DB detected and built OK
-	RegimePkgMgrNone      = "pkg-mgr-none"      // distroless/scratch/appliance: oracle inert
-	RegimeBuildError      = "build-error"       // pkg mgr present but the map build failed
-	RegimeTimeoutDegraded = "timeout-degraded"  // the map build hit --provenance-timeout
-	RegimeDisabled        = "disabled"          // --no-provenance: oracle deliberately off
+	RegimeOwnedDBPresent  = "owned-db-present" // pkg DB detected and built OK
+	RegimePkgMgrNone      = "pkg-mgr-none"     // distroless/scratch/appliance: oracle inert
+	RegimeBuildError      = "build-error"      // pkg mgr present but the map build failed
+	RegimeTimeoutDegraded = "timeout-degraded" // the map build hit --provenance-timeout
+	RegimeDisabled        = "disabled"         // --no-provenance: oracle deliberately off
 )
 
 // Regime reports the resolver's trust state after Warmup (see the Regime*
@@ -671,7 +676,7 @@ func (r *Resolver) readOSReleaseIDs() []string {
 	seen := map[string]struct{}{}
 	add := func(s string) {
 		s = strings.ToLower(strings.TrimSpace(s))
-		s = strings.Trim(s, `"`)
+		s = strings.Trim(s, `"'`)
 		if s == "" {
 			return
 		}
@@ -689,7 +694,7 @@ func (r *Resolver) readOSReleaseIDs() []string {
 		case strings.HasPrefix(line, "ID="):
 			add(strings.TrimPrefix(line, "ID="))
 		case strings.HasPrefix(line, "ID_LIKE="):
-			val := strings.Trim(strings.TrimPrefix(line, "ID_LIKE="), `"`)
+			val := strings.Trim(strings.TrimPrefix(line, "ID_LIKE="), `"'`)
 			for _, tok := range strings.Fields(val) {
 				add(tok)
 			}
@@ -763,6 +768,7 @@ func (r *Resolver) scanDpkgList(path, pkgName string, out map[string]string) err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
 		p := strings.TrimSpace(sc.Text())
 		if p == "" || p == "/." {
@@ -951,24 +957,42 @@ func (r *Resolver) VerifyPath(path string) PkgVerifyStatus {
 	return st
 }
 
+// accountDBs ship in a package on some distributions, but every new account
+// rewrites them: a digest mismatch there says nothing.
+var accountDBs = map[string]bool{
+	"/etc/passwd": true, "/etc/shadow": true, "/etc/group": true, "/etc/gshadow": true,
+	"/etc/subuid": true, "/etc/subgid": true,
+}
+
 // verifyUncached performs the recorded-digest lookup and on-disk
 // comparison for VerifyPath, applying the same usr-merge sibling
 // fallback as LookupPath so /usr/bin/X resolves to a manifest entry
 // recorded as /bin/X (and vice versa). The on-disk file is hashed with
 // the algorithm implied by the recorded digest's length.
 func (r *Resolver) verifyUncached(path string) PkgVerifyStatus {
-	recorded, ok := r.fileDigests[path]
+	if accountDBs[path] {
+		return PkgVerifyNotOwned
+	}
+	recorded, ok := r.recordedDigest(path)
 	if !ok {
-		for _, alt := range usrMergeAlternates(path) {
-			if recorded, ok = r.fileDigests[alt]; ok {
-				break
-			}
+		// Reached through a symlinked directory or a link of its own: on
+		// Arch, /usr/lib64/security/pam_unix.so is recorded under /usr/lib.
+		if resolved := r.realPath(path); resolved != "" && resolved != path && !accountDBs[resolved] {
+			recorded, ok = r.recordedDigest(resolved)
 		}
 	}
 	if !ok {
 		return PkgVerifyNotOwned
 	}
-	got, err := hashByHexLen(r.resolveRoot(path), len(recorded))
+	real := r.resolveRoot(path)
+	if len(recorded) == 2*sha1.Size { // apk records the digest of a symlink's target text
+		if target, err := os.Readlink(real); err == nil {
+			if sum := sha1.Sum([]byte(target)); hex.EncodeToString(sum[:]) == recorded {
+				return PkgVerifyMatched
+			}
+		}
+	}
+	got, err := hashByHexLen(real, len(recorded))
 	if err != nil {
 		return PkgVerifyError
 	}
@@ -976,6 +1000,37 @@ func (r *Resolver) verifyUncached(path string) PkgVerifyStatus {
 		return PkgVerifyMatched
 	}
 	return PkgVerifyMismatched
+}
+
+// recordedDigest looks path up under its own name and its usr-merge siblings.
+func (r *Resolver) recordedDigest(path string) (string, bool) {
+	if d, ok := r.fileDigests[path]; ok {
+		return d, true
+	}
+	for _, alt := range usrMergeAlternates(path) {
+		if d, ok := r.fileDigests[alt]; ok {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+// realPath resolves every symlink in path and returns the logical result, or
+// "" when it does not exist or leaves the resolver's root.
+func (r *Resolver) realPath(path string) string {
+	root, err := filepath.EvalSymlinks(r.resolveRoot("/"))
+	if err != nil {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(r.resolveRoot(path))
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return ""
+	}
+	return "/" + rel
 }
 
 // hashByHexLen streams path through the hash whose hex digest is hexLen
@@ -997,7 +1052,8 @@ func hashByHexLen(path string, hexLen int) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported digest hex length %d", hexLen)
 	}
-	f, err := os.Open(path)
+	// A packaged path replaced by a FIFO must not block the emit sink.
+	f, err := OpenRegularNoBlock(path)
 	if err != nil {
 		return "", err
 	}
@@ -1338,14 +1394,7 @@ func (r *Resolver) buildPortageMap(ctx context.Context) (map[string]string, erro
 			sc := bufio.NewScanner(f)
 			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 			for sc.Scan() {
-				fields := strings.Fields(sc.Text())
-				if len(fields) < 2 {
-					continue
-				}
-				if fields[0] != "obj" && fields[0] != "sym" {
-					continue
-				}
-				abs := fields[1]
+				abs, _ := parsePortageContents(sc.Text())
 				if !strings.HasPrefix(abs, "/") {
 					continue
 				}
@@ -1394,11 +1443,7 @@ func (r *Resolver) buildPortageDigests(ctx context.Context) (map[string]string, 
 			sc := bufio.NewScanner(f)
 			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 			for sc.Scan() {
-				fields := strings.Fields(sc.Text())
-				if len(fields) < 4 || fields[0] != "obj" {
-					continue
-				}
-				abs, md5 := fields[1], fields[2]
+				abs, md5 := parsePortageContents(sc.Text())
 				if !strings.HasPrefix(abs, "/") || len(md5) != 32 {
 					continue
 				}
@@ -1410,6 +1455,33 @@ func (r *Resolver) buildPortageDigests(ctx context.Context) (map[string]string, 
 		}
 	}
 	return out, nil
+}
+
+// parsePortageContents returns the path (and, for obj lines, the md5) of one
+// CONTENTS line. Paths may contain spaces, so fields are cut from the ends:
+//
+//	obj <path> <md5> <mtime>
+//	sym <path> -> <target> <mtime>
+//
+// Any other line kind returns "".
+func parsePortageContents(line string) (path, md5 string) {
+	switch {
+	case strings.HasPrefix(line, "obj "):
+		rest := strings.TrimRight(line[len("obj "):], " ")
+		i := strings.LastIndexByte(rest, ' ')
+		if i < 0 {
+			return rest, ""
+		}
+		j := strings.LastIndexByte(rest[:i], ' ')
+		if j < 0 {
+			return rest[:i], ""
+		}
+		return rest[:j], rest[j+1 : i]
+	case strings.HasPrefix(line, "sym "):
+		p, _, _ := strings.Cut(line[len("sym "):], " -> ")
+		return p, ""
+	}
+	return "", ""
 }
 
 // trimLastTwoHyphenFields strips a trailing "-<version>-<release>" from a
@@ -1604,6 +1676,19 @@ func AnnotateExecTargetProvenance(rec *Record, p Provenance, target string) {
 	if status == PkgStatusOrphan {
 		rec.Signals = append(rec.Signals, SignalNonPackagePath)
 	}
+}
+
+// VerifyTarget returns the tamper signal for an exec_target. The emit sink
+// verifies only the locus, so a module whose payload is a second file (a
+// preloaded library, a PAM module, an interpreter's script) calls this.
+func VerifyTarget(p Provenance, target string) []string {
+	v, ok := p.(interface {
+		VerifyPath(string) PkgVerifyStatus
+	})
+	if !ok || !strings.HasPrefix(target, "/") {
+		return nil
+	}
+	return TamperSignal(v.VerifyPath(target))
 }
 
 // scanRpmStream parses the output of `rpm -qa --filesbypkg`. Each

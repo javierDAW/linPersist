@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
+	"github.com/jarmidaw/linpersist/internal/testutil"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite expected.ndjson files instead of comparing")
@@ -374,5 +375,96 @@ func TestNormalize_EquivalentInputs(t *testing.T) {
 	canonB := reconstructLine(b.canonOpts, b.keytype, "abcdef012345", "")
 	if canonA != canonB {
 		t.Fatalf("canonical inputs differ:\n  a -> %q\n  b -> %q", canonA, canonB)
+	}
+}
+
+const testBlob = "AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+func TestParseAuthKeyLineAcceptedBySSHD(t *testing.T) {
+	pk, ok := parseAuthKeyLine("\t" + `command="sh -c \"/tmp/p, x\"",no-pty ssh-ed25519 ` + testBlob + " eve")
+	if !ok {
+		t.Fatal("line with leading blank and escaped quotes was dropped")
+	}
+	if want := `sh -c "/tmp/p, x"`; pk.command != want {
+		t.Errorf("command = %q, want %q", pk.command, want)
+	}
+	if pk.comment != "eve" {
+		t.Errorf("comment = %q", pk.comment)
+	}
+}
+
+func TestCollectFindsKeysEverywhere(t *testing.T) {
+	root := t.TempDir()
+	key := "ssh-ed25519 " + testBlob + "\n"
+	write := func(path, body string) {
+		t.Helper()
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("etc/passwd", "postgres:x:26:26::/var/lib/postgresql:/bin/sh\n")
+	write("etc/ssh/sshd_config", "Match User bob\n  AuthorizedKeysFile=/srv/keys/%u .cfg/k # note\n")
+	write("var/lib/postgresql/.ssh/authorized_keys", key)
+	write("srv/keys/bob", key)
+	write("root/.cfg/k", key)
+	write("root/dot/keys", key+"root:$6$secret:1::\n")
+	if err := os.MkdirAll(filepath.Join(root, "root/.ssh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../dot/keys", filepath.Join(root, "root/.ssh/authorized_keys")); err != nil {
+		t.Fatal(err)
+	}
+	keys, parseErrs := map[string]int{}, 0
+	err := New(Options{Root: root}).Collect(context.Background(), func(r core.Record) {
+		if len(r.Errors) > 0 {
+			parseErrs++
+			if strings.Contains(r.Errors[0].Msg, "secret") || r.ContentSnippet != "" {
+				t.Errorf("unparsable text leaked: %+v", r)
+			}
+			return
+		}
+		keys[r.Locus]++
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []string{"/var/lib/postgresql/.ssh/authorized_keys", "/srv/keys/bob", "/root/.cfg/k", "/root/.ssh/authorized_keys"} {
+		if keys[l] != 1 {
+			t.Errorf("%s: %d records, want 1 (all: %v)", l, keys[l], keys)
+		}
+	}
+	if parseErrs != 1 {
+		t.Errorf("PARSE_ERROR envelopes = %d, want 1", parseErrs)
+	}
+}
+
+func TestUnusualKeyLocations(t *testing.T) {
+	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh c\n"
+	root := testutil.Tree(t, map[string]string{
+		"etc/passwd":                    "root:x:0:0::/root:/bin/sh\nwww-data:x:33:33::/var/www:/usr/sbin/nologin\ngit:x:110:110::/srv/git:/bin/sh\nbob:x:1000:1000::/home/bob:/bin/sh\ndeploy:x:998:998::/home/deploy:/bin/sh\n",
+		"etc/ssh/sshd_config":           "AuthorizedKeysFile .ssh/authorized_keys /etc/ssh/keys/%u /opt/.k\n",
+		"etc/ssh/keys/bob":              key,
+		"opt/.k":                        key,
+		"var/www/.ssh/authorized_keys":  key,
+		"srv/git/.ssh/authorized_keys":  `command="/usr/bin/gitolite x" ` + key,
+		"home/bob/.ssh/authorized_keys": key, "home/deploy/.ssh/authorized_keys": key, "root/.ssh/authorized_keys": key,
+	})
+	recs := testutil.Collect(t, New(Options{Root: root}))
+	for locus, want := range map[string]string{
+		"/opt/.k":                       core.SignalSSHKeyRelocated,
+		"/var/www/.ssh/authorized_keys": core.SignalSSHKeyServiceAccount,
+		"/etc/ssh/keys/bob":             "", "/srv/git/.ssh/authorized_keys": "", "/home/bob/.ssh/authorized_keys": "",
+		"/home/deploy/.ssh/authorized_keys": "", "/root/.ssh/authorized_keys": "",
+	} {
+		r := testutil.One(t, recs, locus)
+		for _, sig := range []string{core.SignalSSHKeyRelocated, core.SignalSSHKeyServiceAccount} {
+			if testutil.Has(r, sig) != (sig == want) {
+				t.Errorf("%s: signals %v, want only %q", locus, r.Signals, want)
+			}
+		}
 	}
 }

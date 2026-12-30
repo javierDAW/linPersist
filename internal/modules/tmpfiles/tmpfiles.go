@@ -26,11 +26,9 @@
 package tmpfiles
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -87,7 +85,7 @@ func (m *Module) SiteClasses() []string { return []string{siteClass} }
 
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
-	for _, dir := range loci {
+	for _, dir := range core.DistinctDirs(m.resolve, loci) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -124,7 +122,7 @@ func (m *Module) collectDir(ctx context.Context, logicalDir string, emit func(co
 		}
 		logical := filepath.Join(logicalDir, name)
 		realPath := filepath.Join(realDir, name)
-		info, err := os.Lstat(realPath)
+		info, err := core.StatLocus(realPath)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
@@ -138,14 +136,12 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 		emit(m.envelope(logical, info, []core.RecordError{{Field: "content_sha256", Code: "SIZE_LIMIT"}}))
 		return
 	}
-	f, err := core.OpenRegularNoBlock(real)
+	body, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelope(logical, info, []core.RecordError{{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()}}))
 		return
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(io.LimitReader(f, m.opts.MaxFileSize))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(body)
 	any := false
 	for sc.Scan() {
 		if ctx.Err() != nil {
@@ -274,6 +270,9 @@ func directiveSignals(fields []string) []string {
 	// Restrict to file-creating type letters. Strip any "+" or "!"
 	// modifier suffix per tmpfiles.d(5) by looking at the first byte.
 	first := typeCode[0]
+	if writesPersistence(fields) {
+		out = append(out, core.SignalTmpfilesWritesPersistence)
+	}
 	if first != 'f' && first != 'F' && first != 'w' {
 		return out
 	}
@@ -385,4 +384,36 @@ func errnoCode(err error) string {
 		return "EACCES"
 	}
 	return "IO_ERROR"
+}
+
+// persistenceLoci are paths that something executes or trusts. A directive
+// that puts content there re-plants an implant at every boot.
+var persistenceLoci = []string{
+	"/etc/cron", "/var/spool/cron", "/etc/ld.so.preload", "/etc/sudoers",
+	"/etc/systemd/system/", "/run/systemd/system/", "/usr/lib/systemd/system/",
+	"/etc/systemd/user/", "/etc/profile", "/etc/bash.bashrc", "/etc/bashrc",
+	"/etc/environment", "/etc/rc.local", "/etc/init.d/", "/etc/udev/rules.d/",
+	"/etc/modprobe.d/", "/etc/modules-load.d/", "/etc/update-motd.d/",
+	"/etc/xdg/autostart/", "/etc/NetworkManager/dispatcher.d/", "/root/.",
+}
+
+// writesPersistence reports whether a directive creates a file (f, w), a
+// symlink (L) or a copy (C) with content in persistenceLoci. A "^" modifier
+// takes the content from a systemd credential, which is how the stock
+// provision.conf fills root's authorized_keys; an "f" without an argument
+// only creates an empty file.
+func writesPersistence(fields []string) bool {
+	if strings.Contains(fields[0], "^") || !strings.ContainsRune("fFwLC", rune(fields[0][0])) {
+		return false
+	}
+	// type path mode user group age argument
+	if len(fields) < 7 || fields[6] == "-" {
+		return false
+	}
+	for _, p := range persistenceLoci {
+		if strings.HasPrefix(fields[1], p) {
+			return true
+		}
+	}
+	return false
 }

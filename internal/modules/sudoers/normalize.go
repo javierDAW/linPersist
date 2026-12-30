@@ -3,8 +3,8 @@
 // Sudoers line kinds (see sudoers(5)):
 //
 //   - blank / comment (excluding #include / #includedir)
-//   - #include <path>
-//   - #includedir <path>
+//   - #include <path>, @include <path>
+//   - #includedir <path>, @includedir <path>
 //   - <Kind>_Alias NAME = members         (User_Alias, Runas_Alias,
 //     Host_Alias, Cmnd_Alias)
 //   - Defaults[scope] <param>[=value]
@@ -22,6 +22,8 @@ package sudoers
 import (
 	"sort"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // lineKind classifies a parsed sudoers line.
@@ -42,18 +44,50 @@ type parsedLine struct {
 	canon string // canonical form (input to content_norm_sha256)
 }
 
-// isLeadingComment reports whether the line, after left-trim, begins
-// with '#'. Treated as a comment only if it is NOT #include or
-// #includedir.
+// includeDirective splits an include line into its keyword and path. Both
+// spellings are accepted: "#include" (historic) and "@include" (sudo 1.9.1+),
+// followed by any blank.
+func includeDirective(t string) (keyword, path string, ok bool) {
+	if t == "" || t[0] != '#' && t[0] != '@' {
+		return "", "", false
+	}
+	i := strings.IndexAny(t, " \t")
+	if i < 0 {
+		return "", "", false
+	}
+	if keyword = t[1:i]; keyword != "include" && keyword != "includedir" {
+		return "", "", false
+	}
+	return keyword, strings.Trim(strings.TrimSpace(t[i:]), `"`), true
+}
+
+// isLeadingComment reports whether the line, after left-trim, is a comment.
+// "#include"/"#includedir" are directives, and "#<digits>" is a user spec
+// that names the user by uid ("#1000 ALL=(ALL) NOPASSWD: ALL").
 func isLeadingComment(s string) bool {
 	t := strings.TrimLeft(s, " \t")
 	if !strings.HasPrefix(t, "#") {
 		return false
 	}
-	if strings.HasPrefix(t, "#include ") || strings.HasPrefix(t, "#includedir ") {
+	if _, _, ok := includeDirective(t); ok {
 		return false
 	}
-	return true
+	return !(len(t) > 1 && t[1] >= '0' && t[1] <= '9')
+}
+
+// logicalLines joins backslash-continued lines, as sudo does before parsing.
+// A comment line does not continue.
+func logicalLines(raw []byte) []string {
+	var out []string
+	sc := core.NewLineScanner(raw)
+	for sc.Scan() {
+		line := sc.Text()
+		for !isLeadingComment(line) && strings.HasSuffix(line, "\\") && sc.Scan() {
+			line = line[:len(line)-1] + sc.Text()
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // aliasKeywords are the four alias-introducer tokens recognized by
@@ -144,8 +178,8 @@ func parseLine(rawLine string) parsedLine {
 	if isLeadingComment(t) {
 		return parsedLine{kind: lineEmpty}
 	}
-	if strings.HasPrefix(t, "#include ") || strings.HasPrefix(t, "#includedir ") {
-		// Canonical = strip the leading '#'.
+	if _, _, ok := includeDirective(t); ok {
+		// Canonical = strip the leading '#' or '@'.
 		canon := normalizeLine(t[1:])
 		return parsedLine{kind: lineInclude, raw: raw, canon: canon}
 	}
@@ -160,54 +194,189 @@ func parseLine(rawLine string) parsedLine {
 	return parsedLine{kind: lineUserSpec, raw: raw, canon: norm}
 }
 
-// hasNoPasswd reports whether the canonical line contains the
-// literal token "NOPASSWD:" (case-sensitive per sudoers convention).
-func hasNoPasswd(canon string) bool {
-	return strings.Contains(canon, "NOPASSWD:")
+// command is one entry of a user spec's command list.
+type command struct {
+	text     string // command and arguments, tags and runas removed
+	nopasswd bool   // the NOPASSWD tag is in effect for this entry
+	negated  bool   // "!cmd"
 }
 
-// specCommands returns the comma-separated command entries of a user-spec
-// line: everything after '=', past the optional (runas) and any leading
-// whitespace-separated TAG: tokens. Each returned entry is trimmed and may
-// still carry arguments (e.g. "/usr/bin/systemctl restart nginx"). Returns
-// nil when the line has no '=' (not a user-spec command list).
-func specCommands(canon string) []string {
+// splitTop splits s on sep outside quotes, parentheses and \-escapes.
+func splitTop(s string, sep byte) []string {
+	var out []string
+	depth, start, inQ := 0, 0, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case c == '"':
+			inQ = !inQ
+		case inQ:
+		case c == '(':
+			depth++
+		case c == ')' && depth > 0:
+			depth--
+		case c == sep && depth == 0:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, s[start:])
+}
+
+// sudoTags are the Tag_Spec keywords that may precede a command.
+var sudoTags = []string{
+	"NOPASSWD", "PASSWD", "NOEXEC", "EXEC", "NOSETENV", "SETENV",
+	"NOLOG_INPUT", "LOG_INPUT", "NOLOG_OUTPUT", "LOG_OUTPUT",
+	"NOFOLLOW", "FOLLOW", "NOMAIL", "MAIL", "NOINTERCEPT", "INTERCEPT",
+}
+
+// cutTag removes a leading "TAG:" (blanks before the colon are legal, blanks
+// after it are optional).
+func cutTag(s string) (tag, rest string) {
+	for _, t := range sudoTags {
+		if r, ok := strings.CutPrefix(s, t); ok {
+			if r = strings.TrimLeft(r, " \t"); strings.HasPrefix(r, ":") {
+				return t, strings.TrimLeft(r[1:], " \t")
+			}
+		}
+	}
+	return "", s
+}
+
+// isOptionSpec reports whether tok starts with an Option_Spec keyword.
+func isOptionSpec(tok string) bool {
+	k, _, _ := strings.Cut(strings.TrimSpace(tok), "=")
+	switch k {
+	case "ROLE", "TYPE", "TIMEOUT", "NOTBEFORE", "NOTAFTER", "CWD", "CHROOT",
+		"PRIVS", "LIMITPRIVS", "APPARMOR_PROFILE":
+		return true
+	}
+	return false
+}
+
+// specCommands parses the command list of a canonical user-spec or alias
+// line: everything after '='. Runas specs, tags and Option_Spec settings are
+// removed; a tag stays in effect for the entries that follow it, as in
+// sudoers(5). Returns nil when the line has no '='.
+func specCommands(canon string) []command {
 	eq := strings.IndexByte(canon, '=')
 	if eq < 0 {
 		return nil
 	}
-	right := canon[eq+1:]
-	// Strip optional (runas).
-	if strings.HasPrefix(right, "(") {
-		if close := strings.IndexByte(right, ')'); close >= 0 {
-			right = right[close+1:]
+	list := canon[eq+1:]
+	// A trailing comment ("... ALL # ticket 42"). "#<digits>" is a uid.
+	for i := 1; i < len(list); i++ {
+		if list[i] == '#' && list[i-1] == ' ' && !(i+1 < len(list) && list[i+1] >= '0' && list[i+1] <= '9') {
+			list = list[:i]
+			break
 		}
 	}
-	right = strings.TrimLeft(right, " \t")
-	// Skip TAG: tokens (whitespace-separated tokens ending with ':').
-	fields := strings.Fields(right)
-	cmdStart := 0
-	for i, f := range fields {
-		if strings.HasSuffix(f, ":") {
-			cmdStart = i + 1
-			continue
+	var out []command
+	nopasswd := false
+	for _, e := range splitTop(list, ',') {
+		e = strings.TrimSpace(e)
+		for {
+			if strings.HasPrefix(e, "(") {
+				end := strings.IndexByte(e, ')')
+				if end < 0 {
+					break
+				}
+				e = strings.TrimSpace(e[end+1:])
+				continue
+			}
+			tag, rest := cutTag(e)
+			if tag != "" {
+				switch tag {
+				case "NOPASSWD":
+					nopasswd = true
+				case "PASSWD":
+					nopasswd = false
+				}
+				e = rest
+				continue
+			}
+			// Option_Spec: CWD=/x, TIMEOUT=5m, ROLE=r, NOTAFTER=...
+			if head, tail, ok := strings.Cut(e, " "); ok && isOptionSpec(head) {
+				e = strings.TrimSpace(tail)
+				continue
+			}
+			break
 		}
-		break
-	}
-	var out []string
-	for _, c := range strings.Split(strings.Join(fields[cmdStart:], " "), ",") {
-		if c = strings.TrimSpace(c); c != "" {
+		c := command{nopasswd: nopasswd}
+		if strings.HasPrefix(e, "!") {
+			c.negated = true
+			e = strings.TrimSpace(strings.TrimLeft(e, "!"))
+		}
+		if c.text = e; e != "" {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// hasAllCommands reports whether a user-spec line's command list contains
-// the standalone token "ALL".
-func hasAllCommands(canon string) bool {
-	for _, c := range specCommands(canon) {
-		if c == "ALL" {
+// lineCommands returns the commands of every host clause of a user spec
+// ("alice web=... : db=...") or of an alias line.
+func lineCommands(pl parsedLine) []command {
+	if pl.kind != lineUserSpec {
+		return specCommands(pl.canon)
+	}
+	var out []command
+	clause := ""
+	for _, part := range splitTop(pl.canon, ':') {
+		// Only a ':' followed by "Host_List =" starts a new clause; the
+		// one in "NOPASSWD:" belongs to the current one.
+		host, _, hasEq := strings.Cut(strings.TrimSpace(part), "=")
+		if clause != "" && hasEq && !strings.ContainsAny(host, "/(!") && !isOptionSpec(host) {
+			out = append(out, specCommands(clause)...)
+			clause = part
+			continue
+		}
+		if clause == "" {
+			clause = part
+		} else {
+			clause += ":" + part
+		}
+	}
+	return append(out, specCommands(clause)...)
+}
+
+// authenticateDisabled reports a "Defaults !authenticate": every grant in
+// the Defaults scope becomes passwordless without a NOPASSWD in sight.
+func authenticateDisabled(pl parsedLine) bool {
+	if pl.kind != lineDefaults {
+		return false
+	}
+	_, params, _ := strings.Cut(pl.canon, " ")
+	for _, p := range splitTop(params, ',') {
+		if strings.ReplaceAll(strings.TrimSpace(p), " ", "") == "!authenticate" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasNoPasswd reports whether the line grants anything under a NOPASSWD tag.
+func hasNoPasswd(pl parsedLine) bool {
+	if pl.kind == lineDefaults {
+		return false
+	}
+	for _, c := range lineCommands(pl) {
+		if c.nopasswd {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAllCommands reports whether the command list grants the reserved
+// word ALL.
+func hasAllCommands(pl parsedLine) bool {
+	if pl.kind == lineDefaults {
+		return false
+	}
+	for _, c := range lineCommands(pl) {
+		if c.text == "ALL" && !c.negated {
 			return true
 		}
 	}
@@ -245,19 +414,29 @@ var gtfoShellEscape = map[string]bool{
 	"taskset": true, "unshare": true, "watch": true, "make": true,
 }
 
-// nopasswdGtfobin reports whether any command in the user-spec's command
-// list is a curated shell-escape GTFOBin (by basename of its first
-// token). Caller pairs this with hasNoPasswd.
-func nopasswdGtfobin(canon string) bool {
-	for _, c := range specCommands(canon) {
-		bin := c
-		if sp := strings.IndexAny(bin, " \t"); sp >= 0 {
-			bin = bin[:sp]
+// unrestrictedShell is the set of programs that ARE a root shell when the
+// grant leaves their arguments open. With fixed arguments
+// ("/bin/sh /opt/backup.sh") the grant is scoped, so it is not flagged.
+var unrestrictedShell = map[string]bool{
+	"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true,
+	"ash": true, "fish": true, "su": true,
+}
+
+// nopasswdGtfobin reports whether any command granted WITHOUT a password is
+// a shell or a curated shell-escape GTFOBin, by basename of its first token.
+func nopasswdGtfobin(pl parsedLine) bool {
+	for _, c := range lineCommands(pl) {
+		if !c.nopasswd || c.negated {
+			continue
 		}
+		bin, args, _ := strings.Cut(c.text, " ")
 		if slash := strings.LastIndexByte(bin, '/'); slash >= 0 {
 			bin = bin[slash+1:]
 		}
-		if gtfoShellEscape[bin] {
+		if gtfoShellEscape[bin] || gtfoShellEscape[strings.TrimRight(bin, "0123456789.")] {
+			return true
+		}
+		if unrestrictedShell[bin] && (args == "" || args == `""` || strings.Contains(args, "*")) {
 			return true
 		}
 	}

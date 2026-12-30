@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bufio"
 	"bytes"
 	"strings"
 )
@@ -20,10 +19,7 @@ import (
 // that concatenations stay round-trippable.
 func StripLineComments(b []byte, prefix string) []byte {
 	var out bytes.Buffer
-	scanner := bufio.NewScanner(bytes.NewReader(b))
-	// 1 MiB max line; persistence files larger than that are pathological
-	// and the module should bail out before reaching the normalizer.
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner := NewLineScanner(b)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if idx := strings.Index(line, prefix); idx >= 0 {

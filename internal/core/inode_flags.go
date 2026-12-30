@@ -10,8 +10,12 @@ import (
 // ext/xfs/btrfs inode attribute word (the chattr flags). The kernel
 // writes an int, so a 4-byte int32 destination is correct on every
 // linux/<arch> the agent targets (all little-endian).
+//
+// The request number encodes sizeof(long) -- _IOR('f', 1, long) -- so it is
+// 0x80086601 on 64-bit and 0x80046601 on 386/arm. With the 64-bit number a
+// 32-bit agent always gets ENOTTY and never reports a flag.
 const (
-	fsIocGetflags = 0x80086601
+	fsIocGetflags = 0x80006601 | (unsafe.Sizeof(uintptr(0)) << 16)
 	fsImmutableFl = 0x00000010 // FS_IMMUTABLE_FL (chattr +i)
 	fsAppendFl    = 0x00000020 // FS_APPEND_FL (chattr +a)
 )
@@ -31,7 +35,7 @@ func InodeFlagSignals(path string) []string {
 	defer f.Close()
 	var attrs int32
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(),
-		uintptr(fsIocGetflags), uintptr(unsafe.Pointer(&attrs)))
+		fsIocGetflags, uintptr(unsafe.Pointer(&attrs)))
 	if errno != 0 {
 		return nil
 	}

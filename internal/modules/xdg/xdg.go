@@ -39,10 +39,6 @@ var systemAutostartDirs = []string{
 	"/etc/xdg/autostart",
 }
 
-// homeAutostartParents is the parent under which per-user autostart
-// directories appear as <username>/.config/autostart/.
-const homeAutostartParents = "/home"
-
 // rootAutostartDir is the per-user autostart directory for the root
 // account. Linger / sudo sessions occasionally land here.
 const rootAutostartDir = "/root/.config/autostart"
@@ -96,20 +92,18 @@ func (m *Module) Name() string { return "xdg" }
 // SiteClasses returns the single site_class this module emits.
 func (m *Module) SiteClasses() []string { return []string{"xdg.autostart"} }
 
-// Collect walks every autostart locus and emits one record per
-// .desktop file.
+// Collect walks the system autostart directories and every home's
+// ~/.config/autostart.
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
+	dirs := append(append([]string(nil), systemAutostartDirs...), rootAutostartDir)
+	for _, h := range core.HomeDirs(m.resolve) {
+		dirs = append(dirs, filepath.Join(h, ".config", "autostart"))
+	}
 	var errs []error
-	for _, d := range systemAutostartDirs {
+	for _, d := range dirs {
 		if err := m.walkDir(ctx, d, emit); err != nil {
 			errs = append(errs, err)
 		}
-	}
-	if err := m.walkDir(ctx, rootAutostartDir, emit); err != nil {
-		errs = append(errs, err)
-	}
-	if err := m.walkHomeUsers(ctx, homeAutostartParents, emit); err != nil {
-		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
@@ -142,7 +136,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipName(name) {
+		if core.IsPackagingLeftover(name) {
 			continue
 		}
 		if !strings.HasSuffix(name, ".desktop") {
@@ -150,7 +144,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -158,42 +152,6 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 			continue
 		}
 		m.processFile(ctx, logical, real, info, emit)
-	}
-	return nil
-}
-
-// walkHomeUsers enumerates /home/<user>/.config/autostart/ for every
-// user directory directly under /home. /root is handled separately so
-// its discovery does not depend on /home being readable.
-func (m *Module) walkHomeUsers(ctx context.Context, logicalHome string, emit func(core.Record)) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	realHome := m.resolve(logicalHome)
-	entries, err := os.ReadDir(realHome)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("readdir %s: %w", logicalHome, err)
-	}
-	for _, e := range entries {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !e.IsDir() {
-			continue
-		}
-		user := e.Name()
-		if strings.HasPrefix(user, ".") {
-			continue
-		}
-		logicalDir := filepath.Join(logicalHome, user, ".config", "autostart")
-		if err := m.walkDir(ctx, logicalDir, emit); err != nil {
-			// Per-home errors are non-fatal: one unreadable home does
-			// not abort the rest of the walk.
-			continue
-		}
 	}
 	return nil
 }
@@ -228,14 +186,18 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	rec.ContentSnippet = snippet(string(canon))
 	rec.FullExecLine = string(canon) // Tier-B behavioral scan over the autostart Exec= line
 	if exec := extractExec(pd); exec != "" {
+		if !strings.HasPrefix(exec, "/") {
+			rec.Signals = appendUnique(rec.Signals, core.SignalUnqualifiedExecTarget)
+			// Exec=firefox is the normal shape: the desktop searches PATH.
+			if p := core.LookPath(m.resolve, exec); p != "" {
+				exec = p
+			}
+		}
 		rec.ExecTarget = exec
 		if strings.HasPrefix(exec, "/") {
 			if sum, ok := core.HashFileCapped(m.resolve(exec), m.opts.MaxFileSize); ok {
 				rec.ExecTargetSHA256 = sum
 			}
-		}
-		if !strings.HasPrefix(exec, "/") {
-			rec.Signals = appendUnique(rec.Signals, core.SignalUnqualifiedExecTarget)
 		}
 		rec.Signals = append(rec.Signals, m.execTargetSignals(exec)...)
 		if m.targetMtimeRecent(exec) {
@@ -304,7 +266,9 @@ func (m *Module) execTargetSignals(target string) []string {
 	if _, ok := shellInterps[base]; ok {
 		out = append(out, core.SignalShellIndirect)
 	}
-	if !m.targetExists(target) {
+	// A bare name missing from the default PATH proves nothing: the session
+	// PATH usually adds ~/.local/bin, /snap/bin and the like.
+	if strings.HasPrefix(target, "/") && !m.targetExists(target) {
 		out = append(out, core.SignalExecTargetOrphan)
 	}
 	return out
@@ -329,7 +293,7 @@ func (m *Module) targetExists(target string) bool {
 // with targetExists in real call paths (this is one extra syscall
 // per record, acceptable).
 func (m *Module) targetMtimeRecent(target string) bool {
-	if target == "" {
+	if !strings.HasPrefix(target, "/") {
 		return false
 	}
 	info, err := os.Stat(m.resolve(target))
@@ -372,21 +336,6 @@ func isInterpreterInTmp(target string) bool {
 func isSystemAutostartPath(logical string) bool {
 	for _, d := range systemAutostartDirs {
 		if strings.HasPrefix(logical, d+"/") || logical == d {
-			return true
-		}
-	}
-	return false
-}
-
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
 			return true
 		}
 	}

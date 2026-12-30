@@ -34,17 +34,17 @@ jobs:
     name: cross-build + sign + publish
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0  # need full history for git describe in ldflags
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          # Reproducible release builds: a supported Go, pinned (not
+          # Reproducible release builds: an exact Go patch, pinned (not
           # check-latest, which would silently change the release compiler).
-          # Pin to an exact patch (e.g. '1.23.4') once chosen for the release.
-          go-version: '1.23'
+          # Keep in step with ci.yml.
+          go-version: '1.23.12'
           check-latest: false
 
       - name: Resolve VERSION
@@ -69,17 +69,17 @@ jobs:
       - name: Generate SHA256 checksums
         run: |
           cd dist
-          sha256sum linpersist-* linpersist-report-* > CHECKSUMS.txt
+          sha256sum linpersist-* > CHECKSUMS.txt
           echo "--- CHECKSUMS.txt ---"
           cat CHECKSUMS.txt
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
 
       - name: Sign every artifact (keyless, GitHub OIDC)
         run: |
           set -eu
-          for f in dist/linpersist-* dist/linpersist-report-*; do
+          for f in dist/linpersist-*; do
             case "$f" in *.sig|*.pem) continue ;; esac
             echo "Signing $f"
             cosign sign-blob \
@@ -99,7 +99,7 @@ jobs:
           # The Fulcio cert binds the signature to this workflow run +
           # ref. Verifying our own sigs catches the case where the
           # signing step finished but the cert/sig pair is malformed.
-          for f in dist/linpersist-* dist/linpersist-report-*; do
+          for f in dist/linpersist-*; do
             case "$f" in *.sig|*.pem) continue ;; esac
             echo "Verifying $f"
             cosign verify-blob \
@@ -138,11 +138,10 @@ jobs:
 
       - name: Upload artifacts on manual dispatch (no Release)
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: linpersist-${{ steps.version.outputs.version }}
           path: |
             dist/linpersist-*
-            dist/linpersist-report-*
             dist/CHECKSUMS.txt
           retention-days: 14

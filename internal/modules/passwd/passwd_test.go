@@ -350,7 +350,7 @@ func TestRecordFromGroup_PrivilegedReclassification(t *testing.T) {
 		if !ok {
 			t.Fatalf("parse %q failed", c.raw)
 		}
-		rec := m.recordFromGroup("/etc/group", info, ge)
+		rec := m.recordFromGroup("/etc/group", info, ge, false)
 		if rec.SiteClass != c.wantSiteClass {
 			t.Errorf("%q: SiteClass=%q want %q", c.raw, rec.SiteClass, c.wantSiteClass)
 		}
@@ -375,5 +375,48 @@ func TestRecordFromGroup_PrivilegedReclassification(t *testing.T) {
 		if !found {
 			t.Errorf("%q: missing signal %q (got=%v)", c.raw, c.wantSignal, rec.Signals)
 		}
+	}
+}
+
+func TestAccountsBackdoors(t *testing.T) {
+	root := t.TempDir()
+	for path, body := range map[string]string{
+		"etc/passwd": "root:x:0:0::/root:/bin/bash\n" +
+			"legacy:$6$salt$SECRETHASH:1001:1001::/h:/bin/bash\n" +
+			"open::1002:1002::/h:/usr/sbin/nologin\n" +
+			"zero:x:00:0::/h:/usr/sbin/nologin\n" +
+			"disk1:x:1003:6::/h:/bin/bash\n" +
+			"halt:x:7:0::/sbin:/sbin/halt\n",
+		"etc/group": "root:x:0:\ndisk:x:6:\nadm:SECRETHASH:4:\n",
+	} {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sigs := map[string]string{}
+	if err := New(Options{Root: root}).Collect(context.Background(), func(r core.Record) {
+		if strings.Contains(r.ContentSnippet, "SECRETHASH") {
+			t.Errorf("password hash leaked: %s", r.ContentSnippet)
+		}
+		name, _, _ := strings.Cut(r.ContentSnippet, ":")
+		sigs[r.SiteClass+"/"+name] = strings.Join(r.Signals, " ")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"passwd.user/open":             core.SignalPasswdNoPassword,
+		"passwd.user/zero":             core.SignalPasswdUIDZero,
+		"passwd.group.privileged/disk": core.SignalGroupDiskMembership,
+	} {
+		if !strings.Contains(sigs[key], want) {
+			t.Errorf("%s: want %s, got %q", key, want, sigs[key])
+		}
+	}
+	if _, bad := sigs["passwd.group.privileged/root"]; bad {
+		t.Error("halt (gid 0, no real shell) must not flag the root group")
 	}
 }

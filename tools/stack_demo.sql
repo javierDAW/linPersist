@@ -1,7 +1,7 @@
 -- tools/stack_demo.sql
 --
 -- Canonical, curated, non-redundant set of frequency-stacking queries
--- for linpersist NDJSON. ELEVEN queries, each adding a distinct
+-- for linpersist NDJSON. TWELVE queries, each adding a distinct
 -- analytical angle. Designed for DuckDB; portable to ClickHouse with
 -- cosmetic edits and to Athena / BigQuery with bigger ones.
 --
@@ -22,8 +22,11 @@
 -- stream emitted by linpersist:
 --
 --   CREATE TABLE r AS
---     SELECT * FROM read_ndjson_auto('path/to/host-*.ndjson',
---                                    ignore_errors=true);
+--     SELECT * FROM read_ndjson('path/to/host-*.ndjson', columns={...});
+--
+-- Use the explicit column list in tools/ingest.sh: with read_ndjson_auto,
+-- optional fields that no sampled record carries do not exist, and the
+-- queries that name them (host_meta.hostname) fail to bind.
 --
 -- The agent does NOT emit host_meta.hostname by default (see ADR-0006).
 -- Queries below use `coalesce(host_meta.hostname, host_id)` so they
@@ -35,7 +38,8 @@
 -- and (2) what kind of false positives to expect. See
 -- `docs/stacking-cookbook.md` for the prose walkthrough.
 --
--- Block separator (`--- query separator ---`) matches the convention
+-- Blocks are separated by a line that holds only the separator comment
+-- (three dashes, "query separator", three dashes). It matches the convention
 -- in `lab/analyzer/queries.sql` and is recognized by `lab/analyzer/
 -- ingest.py`. Adopt the same convention if you wire these queries
 -- into your own pipeline.
@@ -271,9 +275,15 @@ SELECT
   list(DISTINCT module)                            AS spread_modules
 FROM r
 WHERE exec_target_sha256 IS NOT NULL
+  -- A worm's payload is never package-managed; packaged targets shared by
+  -- the whole fleet are baseline.
+  AND (list_contains(signals, 'non_package_path')
+       OR list_contains(signals, 'exec_target_orphan'))
 GROUP BY exec_target_sha256
 HAVING count(DISTINCT host_id) >= 2
-   AND count(DISTINCT host_id) < (SELECT 0.10 * count(DISTINCT host_id) FROM r)
+   -- Below 30 hosts the 10% cap would exclude every possible row.
+   AND ((SELECT count(DISTINCT host_id) FROM r) < 30
+        OR count(DISTINCT host_id) < (SELECT count(DISTINCT host_id) // 10 FROM r))
 ORDER BY hosts DESC, modules DESC;
 
 --- query separator ---
@@ -344,7 +354,7 @@ WHERE
   -- BEGIN GENERATED Q7 detections (from detections.yaml — DO NOT EDIT BY HAND)
   -- Regenerate with: go run ./cmd/detgen
   -- Release gate:    go run ./cmd/detgen --verify  (or: make detgen-verify)
-  /* payload_under_tmp_via_persistence */ (list_contains(signals, 'exec_target_orphan') AND list_contains(signals, 'interpreter_in_tmp'))
+  /* payload_under_tmp_via_persistence */ list_contains(signals, 'interpreter_in_tmp')
   OR /* persistence_fetch_piped_to_shell */ list_contains(signals, 'fetch_piped_to_interpreter')
   OR /* reverse_shell_in_persistence */ list_contains(signals, 'reverse_shell_socket_idiom')
   OR /* trap_handler_payload_in_tmp */ list_contains(signals, 'trap_command_in_tmp')
@@ -355,8 +365,8 @@ WHERE
   OR /* kmod_install_directive_implant */ (list_contains(signals, 'kmod_install_directive') AND (list_contains(signals, 'interpreter_in_tmp') OR list_contains(signals, 'exec_target_orphan') OR list_contains(signals, 'non_package_path') OR list_contains(signals, 'shell_indirect')))
   OR /* grub_init_override */ list_contains(signals, 'grub_cmdline_init')
   OR /* systemd_external_unit_symlink_implant */ list_contains(signals, 'systemd_external_unit_symlink')
-  OR /* shell_init_remote_fetch */ (module = 'profile' AND (content_snippet LIKE '%| sh%' OR content_snippet LIKE '%| bash%' OR content_snippet LIKE '%|sh %' OR content_snippet LIKE '%|bash %' OR content_snippet LIKE '%curl | %' OR content_snippet LIKE '%wget | %'))
-  OR /* motd_remote_fetch */ (module = 'motd' AND (content_snippet LIKE '%| sh%' OR content_snippet LIKE '%| bash%' OR content_snippet LIKE '%|sh %' OR content_snippet LIKE '%|bash %' OR content_snippet LIKE '%curl | %' OR content_snippet LIKE '%wget | %'))
+  OR /* shell_init_remote_fetch */ (list_contains(signals, 'fetch_piped_to_interpreter') AND module = 'profile')
+  OR /* motd_remote_fetch */ (list_contains(signals, 'fetch_piped_to_interpreter') AND module = 'motd')
   OR /* sysv_init_tmp_reference */ (module = 'sysv' AND (content_snippet LIKE '%. /tmp/%' OR content_snippet LIKE '%exec /tmp/%' OR content_snippet LIKE '%bash /tmp/%' OR content_snippet LIKE '%sh /tmp/%' OR content_snippet LIKE '%/tmp/.%'))
   OR /* ld_preload_set_with_non_package */ (list_contains(signals, 'ld_preload_set') AND list_contains(signals, 'non_package_path'))
   OR /* ld_preload_target_tampered */ (list_contains(signals, 'ld_preload_set') AND list_contains(signals, 'package_file_tampered'))
@@ -382,6 +392,13 @@ WHERE
   OR /* sudo_plugin_unmanaged */ ((list_contains(signals, 'non_package_path') OR list_contains(signals, 'exec_target_orphan')) AND site_class = 'sudo.conf.plugin')
   OR /* nss_module_unmanaged */ ((list_contains(signals, 'non_package_path') OR list_contains(signals, 'exec_target_orphan')) AND site_class = 'nss.nsswitch')
   OR /* environment_d_hook_unmanaged */ ((list_contains(signals, 'non_package_path') OR list_contains(signals, 'exec_target_orphan') OR list_contains(signals, 'interpreter_in_tmp')) AND site_class = 'environment.d')
+  OR /* systemd_manager_env_injection */ ((list_contains(signals, 'non_package_path') OR list_contains(signals, 'exec_target_orphan') OR list_contains(signals, 'interpreter_in_tmp')) AND site_class = 'systemd.managerconf')
+  OR /* inetd_service_unmanaged */ ((list_contains(signals, 'non_package_path') OR list_contains(signals, 'exec_target_orphan') OR list_contains(signals, 'interpreter_in_tmp') OR list_contains(signals, 'shell_indirect')) AND site_class = 'xinetd.d')
+  OR /* persistence_dir_mounted_over */ list_contains(signals, 'persistence_dir_mounted_over')
+  OR /* process_hidden_by_mount */ list_contains(signals, 'proc_pid_mounted_over')
+  OR /* persistence_file_oversized */ list_contains(signals, 'oversized_unparsed')
+  OR /* ssh_key_service_account */ list_contains(signals, 'ssh_key_service_account')
+  OR /* ssh_key_relocated */ list_contains(signals, 'ssh_key_relocated')
   OR /* xsession_hook_unmanaged */ ((list_contains(signals, 'non_package_path') OR list_contains(signals, 'exec_target_orphan') OR list_contains(signals, 'interpreter_in_tmp')) AND site_class = 'xsession.d')
   OR /* pkgrepo_gpgcheck_disabled */ list_contains(signals, 'repo_gpgcheck_disabled')
   OR /* maintscript_execs_unmanaged_payload */ ((list_contains(signals, 'non_package_path') OR list_contains(signals, 'exec_target_orphan') OR list_contains(signals, 'interpreter_in_tmp')) AND site_class = 'maintscript.dpkg')
@@ -396,6 +413,9 @@ WHERE
   OR /* xdg_autostart_unmanaged */ ((list_contains(signals, 'non_package_path') OR list_contains(signals, 'exec_target_orphan') OR list_contains(signals, 'interpreter_in_tmp')) AND module = 'xdg')
   OR /* passwd_empty_password_account */ list_contains(signals, 'passwd_no_password')
   OR /* tmpfiles_creates_payload_at_boot */ list_contains(signals, 'tmpfiles_creates_under_tmp')
+  OR /* tmpfiles_replants_persistence */ list_contains(signals, 'tmpfiles_writes_persistence')
+  OR /* systemd_unit_loader_env_injection */ list_contains(signals, 'systemd_env_injection')
+  OR /* sudoers_authentication_disabled */ list_contains(signals, 'sudoers_authenticate_disabled')
   OR /* sysusers_second_uid_zero */ list_contains(signals, 'sysusers_uid_zero')
   OR /* systemd_linger_non_root_account */ list_contains(signals, 'systemd_linger_non_root')
   OR /* suid_binary_outside_package_path */ (list_contains(signals, 'non_package_path') AND (list_contains(signals, 'suid_bit_set') OR list_contains(signals, 'sgid_bit_set')))
@@ -611,6 +631,7 @@ WITH base AS (
     locus,
     content_snippet,
     exec_target,
+    signals,
     -- Derive basename: prefer exec_target, fall back to locus.
     -- Strip trailing slash, take last path component.
     CASE
@@ -633,4 +654,8 @@ WHERE basename IS NOT NULL AND basename <> ''
 GROUP BY basename
 HAVING count(DISTINCT host_id) >= 2
    AND count(DISTINCT module) >= 2
+   -- At least one arm must look like a payload, not like package baseline.
+   AND bool_or(list_contains(signals, 'non_package_path')
+               OR list_contains(signals, 'exec_target_orphan')
+               OR list_contains(signals, 'interpreter_in_tmp'))
 ORDER BY hosts ASC, basename ASC;

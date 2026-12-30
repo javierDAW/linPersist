@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"syscall"
 )
 
@@ -31,6 +32,9 @@ var ErrNotRegular = errors.New("not a regular file")
 //     not a pre-open Lstat, there is no TOCTOU window: whatever is read
 //     next comes from the same inode that was just type-checked.
 //
+// O_NOATIME keeps the access time: when a file was last read is evidence
+// that the collection itself must not overwrite.
+//
 // Symlinks are intentionally followed (no O_NOFOLLOW): several modules
 // resolve a symlinked locus to hash its real target, which is legitimate
 // behaviour. The fstat-after-open check still guarantees the resolved
@@ -40,7 +44,10 @@ var ErrNotRegular = errors.New("not a regular file")
 // bound their reads with io.LimitReader; ReadFileCapped does this for
 // the common read-all case.
 func OpenRegularNoBlock(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOATIME, 0)
+	if errors.Is(err, syscall.EPERM) { // O_NOATIME needs file ownership or CAP_FOWNER
+		f, err = os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -104,4 +111,24 @@ func HashFileCapped(path string, max int64) (string, bool) {
 		return "", false
 	}
 	return HashHex(b), true
+}
+
+// OversizedSignals returns oversized_unparsed for a persistence file that
+// was collected without being parsed because of its size. Binaries reach the
+// cap for honest reasons, so sites that hold them are exempt.
+func OversizedSignals(rec Record) []string {
+	if rec.ContentSHA256 != "" {
+		return nil
+	}
+	switch {
+	case rec.Module == "suidbits", rec.Module == "initramfs",
+		rec.SiteClass == "systemd.generator", strings.HasSuffix(rec.Locus, ".phar"):
+		return nil
+	}
+	for _, e := range rec.Errors {
+		if e.Code == "SIZE_LIMIT" {
+			return []string{SignalOversizedUnparsed}
+		}
+	}
+	return nil
 }

@@ -50,6 +50,23 @@ var systemFiles = []string{
 	"/etc/zsh/zshenv",
 	"/etc/zsh/zprofile",
 	"/etc/environment",
+	"/etc/bashrc", // RHEL, SUSE
+	"/etc/bash.bashrc.local",
+	"/etc/bash.bash_logout",
+	"/etc/profile.local",
+	"/etc/zshenv",
+	"/etc/zprofile",
+	"/etc/zshrc",
+	"/etc/zlogin",
+	"/etc/zlogout",
+	"/etc/zsh/zshrc",
+	"/etc/zsh/zlogin",
+	"/etc/zsh/zlogout",
+	"/etc/csh.cshrc",
+	"/etc/csh.login",
+	"/etc/csh.logout",
+	"/etc/ksh.kshrc",
+	"/etc/fish/config.fish",
 }
 
 // userProfileNames is the set of per-user shell-init filenames the
@@ -61,6 +78,20 @@ var userProfileNames = []string{
 	".profile",
 	".zshrc",
 	".zshenv",
+	".bash_logout",
+	".bash_aliases", // sourced by the stock Debian .bashrc
+	".zprofile",
+	".zlogin",
+	".zlogout",
+	".kshrc",
+	".mkshrc",
+	".cshrc",
+	".tcshrc",
+	".login",
+	".logout",
+	".config/fish/config.fish",
+	".config/zsh/.zshrc",
+	".pam_environment",
 }
 
 type Options struct {
@@ -122,20 +153,23 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 		}
 	}
 	// /etc/profile.d/*.sh drop-ins.
-	if err := m.collectProfileDir(ctx, "/etc/profile.d", emit); err != nil {
-		errs = append(errs, err)
-	}
-	// /root/.<file> for each candidate filename.
-	for _, name := range userProfileNames {
-		logical := filepath.Join("/root", name)
-		if err := m.collectFile(ctx, logical, "profile.user", emit); err != nil {
+	for _, dir := range []string{"/etc/profile.d", "/etc/bashrc.d", "/etc/fish/conf.d"} {
+		if err := m.collectProfileDir(ctx, dir, emit); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	// /home/<user>/.<file> for each user.
-	if err := m.collectHomeUsers(ctx, "/home", emit); err != nil {
-		errs = append(errs, err)
+	// /root/.<file> for each candidate filename.
+	for _, home := range append([]string{"/root"}, core.HomeDirs(m.resolve)...) {
+		for _, name := range userProfileNames {
+			if err := m.collectFile(ctx, filepath.Join(home, name), "profile.user", emit); err != nil {
+				errs = append(errs, err)
+				if errors.Is(err, fs.ErrPermission) {
+					break // the home itself is unreadable; say it once
+				}
+			}
+		}
 	}
+	// /home/<user>/.<file> for each user.
 
 	return errors.Join(errs...)
 }
@@ -152,7 +186,7 @@ func (m *Module) collectFile(ctx context.Context, logical, siteClass string, emi
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -183,16 +217,16 @@ func (m *Module) collectProfileDir(ctx context.Context, logicalDir string, emit 
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipDirEntry(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		// /etc/profile only sources *.sh files from the .d directory.
-		if !strings.HasSuffix(name, ".sh") {
+		if ext := filepath.Ext(name); ext != ".sh" && ext != ".csh" && ext != ".fish" {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -200,37 +234,6 @@ func (m *Module) collectProfileDir(ctx context.Context, logicalDir string, emit 
 			continue
 		}
 		m.processFile(ctx, logical, real, info, "profile.system", emit)
-	}
-	return nil
-}
-
-// collectHomeUsers enumerates /home/, and for each subdir probes the
-// six candidate per-user profile filenames.
-func (m *Module) collectHomeUsers(ctx context.Context, logicalDir string, emit func(core.Record)) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	realDir := m.resolve(logicalDir)
-	entries, err := os.ReadDir(realDir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("readdir %s: %w", logicalDir, err)
-	}
-	for _, e := range entries {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !e.IsDir() {
-			continue
-		}
-		for _, name := range userProfileNames {
-			logical := filepath.Join(logicalDir, e.Name(), name)
-			if err := m.collectFile(ctx, logical, "profile.user", emit); err != nil {
-				_ = err
-			}
-		}
 	}
 	return nil
 }
@@ -450,21 +453,6 @@ func (m *Module) execTargetStatSignals(target string) []string {
 func isSystemPath(p string) bool {
 	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
 		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func skipDirEntry(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
 			return true
 		}
 	}

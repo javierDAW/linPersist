@@ -9,12 +9,14 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -59,7 +61,21 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+// Exit codes. Partial collection (a module failed or timed out) is exit 0 on
+// purpose: the NDJSON is usable and carries an agent.collection record per
+// failed module. Output that could not be written, or a run cut short by a
+// signal, is NOT usable evidence and must not look like success.
+const (
+	exitOK          = 0
+	exitFailure     = 1
+	exitUsage       = 2
+	exitInterrupted = 130
+)
+
+// payloadHashCap bounds how much of a /tmp payload the sink will hash.
+const payloadHashCap = 64 << 20
+
+func run(args []string, stdout, stderr io.Writer) (code int) {
 	fs := flag.NewFlagSet("linpersist", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -83,8 +99,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&tags, "tag", "Repeatable host tag (key=value). See ADR-0015 for the format.")
 
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
 		// flag.ContinueOnError has already printed the error.
-		return 2
+		return exitUsage
+	}
+	if fs.NArg() > 0 {
+		// The flag package stops at the first non-flag token, so a stray
+		// word would silently disable every flag after it.
+		fmt.Fprintf(stderr, "linpersist: unexpected argument %q\n", fs.Arg(0))
+		return exitUsage
 	}
 
 	if *showVersion {
@@ -98,6 +123,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	logger := newLogger(stderr, *logLevel)
 
+	// The package database is most of the heap. A tighter GC lowers the
+	// peak by about a fifth at no measurable cost in a run this short.
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
+
 	// Resolve output sink: file or stdout. We open the output file
 	// EARLY so a permission error surfaces before any host I/O.
 	var out io.Writer = stdout
@@ -105,9 +136,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		f, err := os.OpenFile(*outputPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 		if err != nil {
 			fmt.Fprintf(stderr, "linpersist: open --output: %v\n", err)
-			return 1
+			return exitFailure
 		}
-		defer f.Close()
+		defer func() {
+			// close(2) is where NFS and quota errors surface.
+			if err := f.Close(); err != nil {
+				fmt.Fprintf(stderr, "linpersist: close output: %v\n", err)
+				code = exitFailure
+			}
+		}()
 		out = f
 	}
 
@@ -115,6 +152,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer func() {
 		if err := emitter.Close(); err != nil {
 			fmt.Fprintf(stderr, "linpersist: flush output: %v\n", err)
+			code = exitFailure
 		}
 	}()
 
@@ -187,9 +225,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	inodeFlagCache := map[string][]string{}
 	// Single-file bind/overlay mount targets, read once from
 	// /proc/self/mountinfo. Tags any collected locus whose on-disk inode is
-	// masked at runtime by a file-mount (the bind-shadow desync). One read,
+	// masked at runtime by a file-mount (the bind shadow). One read,
 	// orthogonal to the /proc process snapshot, so always built.
 	mountShadowSet := core.BuildMountShadowSet()
+	var emitErr error
 	sink := func(rec core.Record) {
 		rec.SchemaV = core.SchemaVersion
 		rec.HostID = hostID
@@ -210,6 +249,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// never reads the 256-byte ContentSnippet.
 		rec.Signals = append(rec.Signals,
 			core.ScanBehavioral(rec.FullExecLine)...)
+		// A payload under a temp directory behind a wrapper, an interpreter
+		// or a compound command, whatever the module lifted as exec_target.
+		core.PromoteTmpPayload(&rec, prov, rec.CollectedAt, payloadHashCap)
+		core.PromoteUnmanagedPayload(&rec, prov, nil, rec.CollectedAt, payloadHashCap)
+		core.SettleVendorRecord(&rec, prov, nil)
 		// Package-file integrity (dpkg). Type-asserted so the
 		// NoopProvenance installed under --no-provenance simply skips
 		// the check rather than forcing a method onto the small
@@ -230,14 +274,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 				inodeFlagCache[rec.Locus] = flags
 			}
 			rec.Signals = append(rec.Signals, flags...)
+			rec.LocusLinkTarget = core.LinkTarget(rec.Locus)
 			// Runtime bind/overlay shadow of this locus (advisory; the
-			// disk-walk hashed the underlying inode, not the mounted file).
+			// agent hashed the mounted file; the one underneath is hidden).
 			rec.Signals = append(rec.Signals,
 				core.MountShadowSignals(rec.Locus, mountShadowSet)...)
 		}
+		rec.Signals = append(rec.Signals, core.OversizedSignals(rec)...)
 		rec.Signals = core.DedupSignals(rec.Signals)
 		if err := emitter.Emit(rec); err != nil {
-			logger.Error("emit", "err", err)
+			if emitErr == nil { // once: a full disk fails every later record too
+				logger.Error("emit", "err", err)
+				emitErr = err
+			}
 		}
 	}
 
@@ -246,12 +295,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		Logger:        logger,
 	}, sink); err != nil {
 		logger.Warn("run completed with module errors", "err", err)
-		// Module errors are non-fatal at the process level: we still
-		// want partial NDJSON on disk. Exit 0 unless something
-		// catastrophic happened.
 	}
 
-	return 0
+	switch {
+	case emitErr != nil:
+		fmt.Fprintf(stderr, "linpersist: output is incomplete: %v\n", emitErr)
+		return exitFailure
+	case ctx.Err() != nil:
+		fmt.Fprintln(stderr, "linpersist: interrupted; output is incomplete")
+		return exitInterrupted
+	}
+	return exitOK
 }
 
 // printSelfSHA256 streams the running binary into sha256 and prints

@@ -1,6 +1,9 @@
 package core
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // behavioral.go implements the Tier-B behavioral grammars (ADR-0017): a
 // FROZEN, finite set of execution-control idioms lifted from the
@@ -27,15 +30,19 @@ import "strings"
 // `curl … | python3 parse.py` data pipeline is a real benign pattern, so
 // that subset is left to a co-indicator + LFA.
 var rawShells = map[string]struct{}{
-	"sh": {}, "bash": {}, "dash": {}, "ksh": {}, "zsh": {},
+	"sh": {}, "bash": {}, "dash": {}, "ksh": {}, "zsh": {}, "ash": {},
+	"mksh": {}, "rbash": {},
 }
 
-// pipeWrappers are leading tokens stripped from a pipe stage before reading
-// its argv0, so `| env sh`, `| xargs sh -c`, `| sudo bash`, `| busybox sh`
-// all resolve to the shell. (Also strips VAR=val env assignments.)
-var pipeWrappers = map[string]struct{}{
-	"env": {}, "xargs": {}, "sudo": {}, "nohup": {}, "setsid": {},
-	"stdbuf": {}, "nice": {}, "timeout": {}, "busybox": {},
+// pipeWrappers are leading commands stripped from a pipe stage before reading
+// its argv0, so `| env sh`, `| xargs sh -c`, `| sudo -u root bash`,
+// `| busybox sh` all resolve to the shell. (VAR=val assignments are stripped
+// too.) The value lists the wrapper's options that consume the next token.
+var pipeWrappers = map[string]string{
+	"env": "uCS", "xargs": "nIPLdaEs", "sudo": "ughpCTUrtDR", "doas": "uC",
+	"nohup": "", "setsid": "", "stdbuf": "ioe", "nice": "n", "ionice": "cnp",
+	"timeout": "ks", "busybox": "", "exec": "a", "command": "", "builtin": "",
+	"time": "", "chrt": "", "unbuffer": "",
 }
 
 // ScanBehavioral returns the Tier-B signals present in a lifted persistence
@@ -50,7 +57,22 @@ func ScanBehavioral(line string) []string {
 	// a pipe hidden inside a quoted -c argument (sh -c 'curl … | sh') is
 	// still seen. The quotes that hide it from the top-level pipe splitter
 	// are exactly the wrapper's own quotes.
+	//
+	// A module may hand over a whole script body. Then every physical line
+	// is a candidate as well: an apostrophe in a comment or a heredoc must
+	// not be able to "quote away" the lines that follow it.
+	line = strings.ReplaceAll(line, "\\\n", " ")
 	candidates := append([]string{line}, dashCBodies(line)...)
+	if strings.Contains(line, "\n") {
+		for _, l := range strings.Split(line, "\n") {
+			l = strings.TrimSpace(l)
+			if l == "" || l[0] == '#' {
+				continue
+			}
+			candidates = append(candidates, l)
+			candidates = append(candidates, dashCBodies(l)...)
+		}
+	}
 	var out []string
 	for _, c := range candidates {
 		if fetchPipedToInterpreter(c) {
@@ -97,19 +119,43 @@ func fetchPipedToInterpreter(line string) bool {
 	if procSubFetch(line) {
 		return true
 	}
-	stages := splitTopLevelPipe(line)
-	if len(stages) < 2 {
-		return false
+	if cmdSubstFetch(line) {
+		return true
 	}
-	// A SOURCE stage upstream of a RAW-SHELL stage. Scan in order: once a
-	// source is seen, any later raw-shell stage closes the pattern.
-	srcSeen := false
-	for _, st := range stages {
-		if srcSeen && (stageIsRawShell(st) || stageIsScriptingInterpreterStdin(st)) {
-			return true
+	for _, stages := range splitPipelines(line) {
+		// A SOURCE stage upstream of a RAW-SHELL stage. Scan in order: once
+		// a source is seen, any later raw-shell stage closes the pattern.
+		srcSeen := false
+		for _, st := range stages {
+			if srcSeen && (stageIsRawShell(st) || stageIsScriptingInterpreterStdin(st)) {
+				return true
+			}
+			if isSourceStage(st) {
+				srcSeen = true
+			}
 		}
-		if isSourceStage(st) {
-			srcSeen = true
+	}
+	return false
+}
+
+// cmdSubstRe matches a command substitution (or here-string over one) whose
+// OUTPUT is executed: `<shell> -c "$(…`, `eval "$(…`, `<shell> <<< "$(…`,
+// and the backtick spellings. The substitution's first command is captured.
+var cmdSubstRe = regexp.MustCompile(
+	"(?:(?:^|[\\s;&|('\"/])(?:ba|da|z|k|a|mk)?sh\\s+(?:-\\w+\\s+)*(?:-\\w*c\\s*|<<<\\s*)|(?:^|[\\s;&|('\"])eval\\s+)" +
+		"[\"']?(?:\\$\\(|`)([^)`]*)")
+
+// cmdSubstFetch matches `bash -c "$(curl …)"`, `eval "$(wget -qO- …)"` and
+// `sh <<< "$(base64 -d …)"`. Capturing a download into a variable or an
+// argument (`IP=$(curl …)`) does not match: its output is data.
+func cmdSubstFetch(line string) bool {
+	for _, m := range cmdSubstRe.FindAllStringSubmatch(line, -1) {
+		for _, stages := range splitPipelines(m[1]) {
+			for _, st := range stages {
+				if isSourceStage(st) {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -129,7 +175,7 @@ func isSourceStage(stage string) bool {
 	}
 	for _, tok := range argv {
 		switch base(tok) {
-		case "curl", "fetch":
+		case "curl", "fetch", "lwp-request", "GET":
 			if !hasOutputToFile(argv) {
 				return true
 			}
@@ -137,8 +183,8 @@ func isSourceStage(stage string) bool {
 			if wgetToStdout(argv) {
 				return true
 			}
-		case "base64", "base32":
-			if hasAnyFlag(argv, "-d", "--decode", "-D") {
+		case "base64", "base32", "basenc":
+			if hasAnyFlag(argv, "-d", "--decode", "-D", "-di", "-id") {
 				return true
 			}
 		case "xxd":
@@ -152,7 +198,7 @@ func isSourceStage(stage string) bool {
 				return true
 			}
 		case "openssl":
-			if contains(argv, "enc") && hasAnyFlag(argv, "-d") {
+			if hasAnyFlag(argv, "-d") {
 				return true
 			}
 		}
@@ -161,11 +207,11 @@ func isSourceStage(stage string) bool {
 }
 
 func stageIsRawShell(stage string) bool {
-	argv := stripWrappers(tokenize(stage))
+	argv := stripWrappers(tokenize(strings.TrimLeft(stage, "({ \t")))
 	if len(argv) == 0 {
 		return false
 	}
-	_, ok := rawShells[base(argv[0])]
+	_, ok := rawShells[strings.TrimRight(base(argv[0]), ");")]
 	return ok
 }
 
@@ -193,7 +239,11 @@ func stageIsScriptingInterpreterStdin(stage string) bool {
 	if len(argv) == 0 {
 		return false
 	}
-	if _, ok := scriptingInterps[base(argv[0])]; !ok {
+	name := base(argv[0])
+	if _, ok := scriptingInterps[name]; !ok {
+		name = strings.TrimRight(name, "0123456789.") // python3.11, php8.2
+	}
+	if _, ok := scriptingInterps[name]; !ok {
 		return false
 	}
 	for _, a := range argv[1:] {
@@ -243,6 +293,7 @@ func procSubFetch(line string) bool {
 func reverseShellSocketIdiom(line string) bool {
 	l := " " + strings.ToLower(line) + " "
 	hasDevSock := strings.Contains(l, "/dev/tcp/") || strings.Contains(l, "/dev/udp/")
+	pipelines := splitPipelines(l)
 
 	// ARM A: /dev/tcp wired to a shell. Require a shell execution sink, not
 	// bare presence (excludes `</dev/tcp/host/port` and `echo >/dev/tcp`
@@ -258,16 +309,30 @@ func reverseShellSocketIdiom(line string) bool {
 			(strings.Contains(l, "|sh") || strings.Contains(l, "| sh") ||
 				strings.Contains(l, "|bash") || strings.Contains(l, "| bash") ||
 				strings.Contains(l, "0<&") || strings.Contains(l, "<&"))
-		if interactive || redirToSock || fdShuffleShell {
+		if interactive || redirToSock || fdShuffleShell || shellReadsSockRe.MatchString(l) {
 			return true
+		}
+		// cat </dev/tcp/h/p | sh: the socket feeds a downstream shell.
+		for _, stages := range pipelines {
+			sock := false
+			for _, st := range stages {
+				if sock && stageIsRawShell(st) {
+					return true
+				}
+				sock = sock || strings.Contains(st, "/dev/tcp/") || strings.Contains(st, "/dev/udp/")
+			}
 		}
 	}
 
 	// ARM B: nc/ncat/netcat with -e/-c/--exec naming a shell; socat
 	// EXEC:/SYSTEM: naming a shell. Require the exec operand to BE a shell
 	// (excludes `nc -z` port checks and socat relays / non-shell EXEC).
-	if hasNCFamily(l) && ncExecsShell(l) {
-		return true
+	for _, stages := range pipelines {
+		for _, st := range stages {
+			if ncExecsShell(st) {
+				return true
+			}
+		}
 	}
 	if strings.Contains(l, "socat") && socatExecsShell(l) {
 		return true
@@ -275,11 +340,29 @@ func reverseShellSocketIdiom(line string) bool {
 
 	// ARM C: mkfifo/mknod back-pipe paired with nc and a shell.
 	if (strings.Contains(l, "mkfifo") || (strings.Contains(l, "mknod") && strings.Contains(l, " p"))) &&
-		hasNCFamily(l) && namesShell(l) {
+		(hasNCFamily(l) || strings.Contains(l, "s_client") || strings.Contains(l, "telnet ")) && namesShell(l) {
+		return true
+	}
+
+	// ARM D: a scripting one-liner that opens a socket and hands it to a
+	// shell (python pty.spawn / dup2, perl exec, php fsockopen, ruby
+	// TCPSocket). Judged per physical line: a long program that happens to
+	// use sockets in one place and a shell in another is not this idiom.
+	if !strings.Contains(strings.TrimSpace(l), "\n") &&
+		scriptSocketRe.MatchString(l) && scriptExecRe.MatchString(l) && namesShell(l) {
 		return true
 	}
 	return false
 }
+
+// shellReadsSockRe matches a shell whose stdin is the socket:
+// `bash </dev/tcp/h/p`, `sh -s 0</dev/udp/h/p`.
+var shellReadsSockRe = regexp.MustCompile(`(?:^|[\s/;&|('"])(?:ba|da|z|k|a|mk)?sh\s+(?:-\w+\s+)*0?<\s*/dev/(?:tcp|udp)/`)
+
+var (
+	scriptSocketRe = regexp.MustCompile(`fsockopen\s*\(|tcpsocket|socket\.socket|socket\.create_connection|io::socket|\bsocket\s*\(|net\.(?:socket|connect|createconnection)`)
+	scriptExecRe   = regexp.MustCompile(`dup2|pty\.spawn|subprocess|popen|os\.system|shell_exec|proc_open|child_process|\bexec\b|\bexecl?[vpe]*\s*\(|\bsystem\s*\(`)
+)
 
 func hasNCFamily(l string) bool {
 	// Token-exact scan so "sync"/"func" never match, but "|nc " / ";nc " /
@@ -295,16 +378,47 @@ func hasNCFamily(l string) bool {
 	return false
 }
 
-// ncExecsShell: nc carries an exec flag (-e/-c/--exec/--sh-exec) whose
-// operand names a shell.
-func ncExecsShell(l string) bool {
-	for _, f := range []string{"-e ", "-c ", "--exec ", "--sh-exec "} {
-		p := strings.Index(l, f)
-		if p < 0 {
-			continue
+// ncExecsShell: a stage that runs nc/ncat/netcat with an exec flag
+// (-e/-c/--exec/--sh-exec, alone, clustered as in -lvpe, or attached as in
+// -e/bin/sh) whose operand names a shell.
+func ncExecsShell(stage string) bool {
+	argv := tokenize(stage)
+	nc := -1
+	for i, a := range argv {
+		switch base(a) {
+		case "nc", "ncat", "netcat", "nc.traditional", "nc.openbsd":
+			nc = i
 		}
-		if namesShell(l[p:]) {
-			return true
+		if nc >= 0 {
+			break
+		}
+	}
+	if nc < 0 {
+		return false
+	}
+	args := argv[nc+1:]
+	for i, a := range args {
+		next := ""
+		if i+1 < len(args) {
+			next = args[i+1]
+		}
+		switch {
+		case a == "--exec" || a == "--sh-exec":
+			if namesShell(next) {
+				return true
+			}
+		case strings.HasPrefix(a, "--exec=") || strings.HasPrefix(a, "--sh-exec="):
+			if namesShell(a[strings.IndexByte(a, '=')+1:]) {
+				return true
+			}
+		case strings.HasPrefix(a, "--"):
+		case strings.HasPrefix(a, "-"):
+			if p := strings.IndexAny(a, "ec"); p > 0 {
+				if operand := a[p+1:]; operand != "" && namesShell(operand) ||
+					operand == "" && namesShell(next) {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -329,10 +443,15 @@ func socatExecsShell(l string) bool {
 	return false
 }
 
-// namesShell reports whether s mentions a shell binary/token.
+// namesShell reports whether s names a shell binary. The match is on whole
+// path components: "dashboard", "share" or "finish" do not name a shell.
 func namesShell(s string) bool {
-	for _, sh := range []string{"/bin/sh", "/bin/bash", "/bin/dash", "bash", "/bin/zsh", " sh", "'sh", "\"sh", ":sh", "dash", " -i", "/bin/ash", "busybox"} {
-		if strings.Contains(s, sh) {
+	for _, tok := range strings.FieldsFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			r == '_' || r == '-' || r == '.' || r == '/')
+	}) {
+		b := base(tok)
+		if _, ok := rawShells[b]; ok || b == "busybox" {
 			return true
 		}
 	}
@@ -341,42 +460,99 @@ func namesShell(s string) bool {
 
 // --- small shell-ish tokenizer (deliberately NOT a full shell parser) ---
 
-// splitTopLevelPipe splits on '|' that is outside single/double quotes and
-// is not part of '||'. Good enough for lifted persistence command lines;
-// it deliberately mis-parses pathological quoting (accepted as a miss).
-func splitTopLevelPipe(line string) []string {
-	var stages []string
-	var b strings.Builder
-	var q byte // current quote char, 0 if none
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case q != 0:
-			if c == q {
-				q = 0
-			}
-			b.WriteByte(c)
-		case c == '\'' || c == '"':
-			q = c
-			b.WriteByte(c)
-		case c == '|':
-			if i+1 < len(line) && line[i+1] == '|' { // '||' logical-or, not a pipe
-				b.WriteByte(c)
-				b.WriteByte(line[i+1])
-				i++
-				continue
-			}
-			stages = append(stages, strings.TrimSpace(b.String()))
-			b.Reset()
-		default:
-			b.WriteByte(c)
+// closingQuote returns the index in s of the quote that closes the one at
+// s[i], or -1 when it is never closed (then it is a literal apostrophe).
+func closingQuote(s string, i int) int {
+	for j := i + 1; j < len(s); j++ {
+		if s[j] == '\\' && s[i] == '"' {
+			j++
+			continue
+		}
+		if s[j] == s[i] {
+			return j
 		}
 	}
-	if s := strings.TrimSpace(b.String()); s != "" {
-		stages = append(stages, s)
-	}
-	return stages
+	return -1
 }
+
+// splitPipelines splits a command line into its pipelines (separated by
+// newline, ';', '&&', '||' or a background '&') and each pipeline into its
+// '|' / '|&' stages. Separators inside quotes do not count. This is not a
+// shell parser; pathological quoting is accepted as a miss.
+func splitPipelines(line string) [][]string {
+	var (
+		out    [][]string
+		stages []string
+		start  int
+	)
+	endStage := func(i int) {
+		if s := strings.TrimSpace(line[start:i]); s != "" {
+			stages = append(stages, s)
+		}
+	}
+	endPipeline := func(i int) {
+		endStage(i)
+		if len(stages) > 0 {
+			out = append(out, stages)
+			stages = nil
+		}
+	}
+	lastSingle, lastDouble := strings.LastIndexByte(line, '\''), strings.LastIndexByte(line, '"')
+	for i := 0; i < len(line); i++ {
+		next := byte(0)
+		if i+1 < len(line) {
+			next = line[i+1]
+		}
+		switch c := line[i]; c {
+		case '\\':
+			i++
+		case '\'', '"':
+			// The LastIndex guard keeps this linear on unbalanced input.
+			if c == '\'' && i >= lastSingle || c == '"' && i >= lastDouble {
+				continue
+			}
+			if j := closingQuote(line, i); j > 0 {
+				i = j
+			}
+		case '\n', ';':
+			endPipeline(i)
+			start = i + 1
+		case '|':
+			switch next {
+			case '|':
+				endPipeline(i)
+				i++
+			case '&':
+				endStage(i)
+				i++
+			default:
+				endStage(i)
+			}
+			start = i + 1
+		case '&':
+			// `>&`, `<&` and `&>` are redirections, not separators.
+			if next == '>' || i > 0 && (line[i-1] == '>' || line[i-1] == '<') {
+				continue
+			}
+			endPipeline(i)
+			if next == '&' {
+				i++
+			}
+			start = i + 1
+		}
+	}
+	if start < len(line) {
+		endPipeline(len(line))
+	} else {
+		endPipeline(start)
+	}
+	return out
+}
+
+// SplitCommand splits a command line into words, honoring quotes. It is the
+// tokenizer the behavioral grammar uses, exported so that modules resolve
+// `ExecStart="/opt/x y" -d` the same way.
+func SplitCommand(s string) []string { return tokenize(s) }
 
 // tokenize splits a stage on whitespace, respecting quotes loosely.
 func tokenize(stage string) []string {
@@ -392,6 +568,8 @@ func tokenize(stage string) []string {
 	for i := 0; i < len(stage); i++ {
 		c := stage[i]
 		switch {
+		case q == 0 && (c == '\'' || c == '"') && strings.IndexByte(stage[i+1:], c) < 0:
+			b.WriteByte(c) // never closed: a literal apostrophe
 		case q != 0:
 			if c == q {
 				q = 0
@@ -411,27 +589,64 @@ func tokenize(stage string) []string {
 }
 
 // stripWrappers drops leading VAR=val assignments and wrapper commands so
-// the returned argv begins at the real argv0. One level of busybox/env/etc
-// is enough for the idioms we target (stacked wrappers are an open question
-// deliberately left to LFA).
+// the returned argv begins at the real argv0. Stacked wrappers
+// (`sudo env nice sh`) are unwound.
 func stripWrappers(argv []string) []string {
 	for len(argv) > 0 {
 		t := argv[0]
-		if strings.Contains(t, "=") && !strings.HasPrefix(t, "-") && !strings.Contains(t, "/") {
+		if isAssignment(t) {
+			// Directive syntax (ExecStart=-/bin/sh, Exec=/usr/bin/x): the
+			// value IS argv0.
+			if strings.HasPrefix(t, "Exec") {
+				v := strings.TrimLeft(t[strings.IndexByte(t, '=')+1:], "@-:+!|")
+				argv = argv[1:]
+				if v != "" {
+					argv = append([]string{v}, argv...)
+				}
+				continue
+			}
 			argv = argv[1:] // VAR=val
 			continue
 		}
-		if _, ok := pipeWrappers[base(t)]; ok {
-			argv = argv[1:]
-			// skip flags that belong to the wrapper (e.g. timeout 5, nice -n 10)
-			for len(argv) > 0 && (strings.HasPrefix(argv[0], "-") || isBareNumber(argv[0])) {
-				argv = argv[1:]
-			}
-			continue
+		valueOpts, ok := pipeWrappers[base(t)]
+		if !ok {
+			break
 		}
-		break
+		argv = argv[1:]
+		// Skip the wrapper's own flags, their values (sudo -u root), and
+		// its bare numeric/duration operand (timeout 5m, nice 10).
+		for len(argv) > 0 {
+			a := argv[0]
+			if strings.HasPrefix(a, "-") && len(a) > 1 {
+				argv = argv[1:]
+				if len(a) == 2 && strings.IndexByte(valueOpts, a[1]) >= 0 && len(argv) > 0 {
+					argv = argv[1:]
+				}
+				continue
+			}
+			if isBareNumber(strings.TrimRight(a, "smhd")) {
+				argv = argv[1:]
+				continue
+			}
+			break
+		}
 	}
 	return argv
+}
+
+// isAssignment reports whether tok is a shell VAR=value prefix.
+func isAssignment(tok string) bool {
+	eq := strings.IndexByte(tok, '=')
+	if eq <= 0 {
+		return false
+	}
+	for i := 0; i < eq; i++ {
+		c := tok[i]
+		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func base(p string) string {
@@ -439,15 +654,6 @@ func base(p string) string {
 		return p[i+1:]
 	}
 	return p
-}
-
-func contains(argv []string, want string) bool {
-	for _, a := range argv {
-		if a == want {
-			return true
-		}
-	}
-	return false
 }
 
 func hasAnyFlag(argv []string, flags ...string) bool {
@@ -461,28 +667,86 @@ func hasAnyFlag(argv []string, flags ...string) bool {
 	return false
 }
 
+// curlValueOpts / wgetValueOpts are the short options that take a value, so
+// a cluster such as -sSLo is read correctly ("o" takes the next token) and
+// the "o" inside -Hfoo is not mistaken for -o.
+const (
+	curlValueOpts = "AbcCdDeEFhHKmoPQrtTuUwxXyYz"
+	wgetValueOpts = "aABDeIilOoPQRtTUwX"
+)
+
+// optValues returns every value given to the short option `short` or the
+// long option `long` in argv.
+func optValues(argv []string, short byte, valueOpts, long string) []string {
+	var out []string
+	take := func(i int) {
+		if i+1 < len(argv) {
+			out = append(out, argv[i+1])
+		}
+	}
+	for i, a := range argv {
+		switch {
+		case a == long:
+			take(i)
+		case strings.HasPrefix(a, long+"="):
+			out = append(out, a[len(long)+1:])
+		case strings.HasPrefix(a, "--") || !strings.HasPrefix(a, "-"):
+		default:
+			for j := 1; j < len(a); j++ {
+				if strings.IndexByte(valueOpts, a[j]) < 0 {
+					continue
+				}
+				if a[j] == short {
+					if j+1 < len(a) {
+						out = append(out, a[j+1:])
+					} else {
+						take(i)
+					}
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+func isStdoutName(s string) bool {
+	return s == "-" || s == "/dev/stdout" || s == "/dev/fd/1" || s == "/proc/self/fd/1"
+}
+
 // hasOutputToFile reports a curl/fetch writing to a file (-o/-O/--output),
-// which means it is NOT a downloader-to-stdout source.
+// which means it is NOT a downloader-to-stdout source. `-o -` is stdout.
 func hasOutputToFile(argv []string) bool {
-	for _, a := range argv {
-		if a == "-o" || a == "-O" || a == "--output" || a == "--remote-name" ||
-			strings.HasPrefix(a, "-o") && len(a) > 2 || strings.HasPrefix(a, "--output=") {
+	for _, v := range optValues(argv, 'o', curlValueOpts, "--output") {
+		if !isStdoutName(v) {
 			return true
+		}
+	}
+	for _, a := range argv {
+		if a == "--remote-name" || a == "--remote-name-all" {
+			return true
+		}
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") {
+			for j := 1; j < len(a); j++ {
+				if a[j] == 'O' {
+					return true
+				}
+				if strings.IndexByte(curlValueOpts, a[j]) >= 0 {
+					break
+				}
+			}
 		}
 	}
 	return false
 }
 
-// wgetToStdout reports wget directed to stdout (-O-, -qO-, -O -, --output-document=-).
+// wgetToStdout reports wget directed to stdout (-O-, -qO-, -qO -,
+// -O /dev/stdout, --output-document=-).
 func wgetToStdout(argv []string) bool {
-	for i, a := range argv {
-		if a == "-O-" || a == "-qO-" || a == "--output-document=-" {
+	for _, v := range optValues(argv, 'O', wgetValueOpts, "--output-document") {
+		if isStdoutName(v) {
 			return true
 		}
-		if (a == "-O" || a == "--output-document") && i+1 < len(argv) && argv[i+1] == "-" {
-			return true
-		}
-		// combined short flags like -qO- already caught above; -O- caught above
 	}
 	return false
 }

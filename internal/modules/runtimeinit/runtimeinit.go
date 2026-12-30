@@ -44,6 +44,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -119,7 +120,18 @@ func (m *Module) SiteClasses() []string { return []string{siteClassPython} }
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
 	seen := map[string]struct{}{}
+	var globs []string
 	for _, g := range m.opts.Globs {
+		rest, perHome := strings.CutPrefix(g, "/home/*/")
+		if !perHome {
+			globs = append(globs, g)
+			continue
+		}
+		for _, h := range core.HomeDirs(m.resolve) {
+			globs = append(globs, filepath.Join(h, rest))
+		}
+	}
+	for _, g := range globs {
 		matches, err := filepath.Glob(m.resolve(g))
 		if err != nil {
 			continue
@@ -185,10 +197,17 @@ func (m *Module) scanDir(realDir string, seen map[string]struct{}, emit func(cor
 		// package owns); the content is read through the link.
 		info, ierr := os.Stat(real)
 		if ierr != nil || !info.Mode().IsRegular() || info.Size() > m.opts.MaxFileSize {
+			if ierr == nil && info.Mode().IsRegular() {
+				emit(m.errorRecord(m.logicalize(real), info, "SIZE_LIMIT"))
+			}
 			continue
 		}
 		raw, rerr := core.ReadFileCapped(real, m.opts.MaxFileSize)
-		if rerr != nil || len(raw) == 0 {
+		if rerr != nil {
+			emit(m.errorRecord(m.logicalize(real), info, "IO_ERROR"))
+			continue
+		}
+		if len(raw) == 0 {
 			continue
 		}
 		// Skip setuptools/pip plumbing .pth (distutils-precedence.pth,
@@ -199,7 +218,7 @@ func (m *Module) scanDir(realDir string, seen map[string]struct{}, emit func(cor
 		// python_runtime_hook_unmanaged verdict (15-40 per workstation,
 		// zero true positives — the duel-final flood). They are a fixed,
 		// recognizable shape; a real planted .pth does not match it.
-		if isPth && isSetuptoolsPlumbing(name, raw) {
+		if isPth && isSetuptoolsPlumbing(raw) {
 			continue
 		}
 		// A *.pth file is only an exec hook when it carries a code line
@@ -211,6 +230,16 @@ func (m *Module) scanDir(realDir string, seen map[string]struct{}, emit func(cor
 		emit(m.recordFor(m.logicalize(real), info, raw))
 	}
 	return nil
+}
+
+func (m *Module) errorRecord(logical string, info os.FileInfo, code string) core.Record {
+	rec := core.Record{
+		Module: m.Name(), SiteClass: siteClassPython, MITRE: []string{mitreRuntime}, Locus: logical,
+		Errors: []core.RecordError{{Field: "content_sha256", Code: code}},
+	}
+	core.FillFileMeta(&rec, info)
+	rec.Signals = core.DedupSignals(m.baseSignals(info, logical))
+	return rec
 }
 
 func (m *Module) recordFor(logical string, info os.FileInfo, raw []byte) core.Record {
@@ -228,6 +257,7 @@ func (m *Module) recordFor(logical string, info os.FileInfo, raw []byte) core.Re
 		// file and the sink's package_file_tampered catch an in-place edit.
 		ExecTarget:       logical,
 		ExecTargetSHA256: sum,
+		FullExecLine:     string(raw),
 	}
 	core.FillFileMeta(&rec, info)
 	rec.Signals = core.DedupSignals(m.baseSignals(info, logical))
@@ -257,43 +287,51 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 	return out
 }
 
-// isSetuptoolsPlumbing recognizes the fixed-shape .pth files setuptools and
-// pip editable installs write. These carry an `import` line but are benign
-// package-management plumbing, ubiquitous on any host with pip-installed or
-// editable packages. Matched by the canonical filenames and by an import
-// line that only references the setuptools/editable finder machinery.
-func isSetuptoolsPlumbing(name string, raw []byte) bool {
-	if name == "distutils-precedence.pth" || strings.HasPrefix(name, "__editable__") {
-		return true
-	}
-	sawImport := false
+// plumbingLines are the exact code lines that setuptools, virtualenv and pip
+// editable installs write into .pth files. The whole line must match: a file
+// name or a familiar substring is the first thing an implant would copy.
+var plumbingLines = []*regexp.Regexp{
+	regexp.MustCompile(`^import os; (?:var = 'SETUPTOOLS_USE_DISTUTILS'; )?enabled = os\.environ\.get\((?:var|'SETUPTOOLS_USE_DISTUTILS')(?:, '\w+')?\) == '\w+'; enabled and __import__\('_distutils_hack'\)\.add_shim\(\);?$`),
+	regexp.MustCompile(`^import _virtualenv$`),
+	regexp.MustCompile(`^import (__editable___\w+); (__editable___\w+)\.install\((?:'[\w.-]+')?\);?$`),
+}
+
+// isSetuptoolsPlumbing reports whether every code line of a .pth file is one
+// of plumbingLines.
+func isSetuptoolsPlumbing(raw []byte) bool {
+	saw := false
 	for _, line := range strings.Split(string(raw), "\n") {
-		t := strings.TrimLeft(line, " \t")
-		if !strings.HasPrefix(t, "import ") {
+		if !isCodeLine(line) {
 			continue
 		}
-		sawImport = true
-		// A code line that touches anything other than the known finders
-		// means it is NOT pure plumbing -> do not skip.
-		if !strings.Contains(t, "__editable__") &&
-			!strings.Contains(t, "_distutils_hack") &&
-			!strings.Contains(t, "_virtualenv") {
+		saw = true
+		t, ok := strings.TrimSpace(line), false
+		for _, re := range plumbingLines {
+			if g := re.FindStringSubmatch(t); g != nil && (len(g) < 3 || g[1] == g[2]) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
 			return false
 		}
 	}
-	return sawImport // every import line was setuptools/editable plumbing
+	return saw
 }
 
 // pthHasCodeLine reports whether a .pth body has a line CPython would
-// exec — site.py runs any line beginning with `import` (after left-trim).
+// exec — site.py runs any line beginning with `import` (no left-trim: an indented one is taken as a path).
 func pthHasCodeLine(raw []byte) bool {
 	for _, line := range strings.Split(string(raw), "\n") {
-		t := strings.TrimLeft(line, " \t")
-		if strings.HasPrefix(t, "import ") || strings.HasPrefix(t, "import\t") {
+		if isCodeLine(line) {
 			return true
 		}
 	}
 	return false
+}
+
+func isCodeLine(line string) bool {
+	return strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "import\t")
 }
 
 func snippet(s string) string {

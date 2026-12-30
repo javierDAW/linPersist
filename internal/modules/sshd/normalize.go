@@ -11,6 +11,7 @@
 package sshd
 
 import (
+	"path"
 	"strings"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -151,27 +152,62 @@ func snippetMatch(keyword, matchArgs string) string {
 	return keyword + " " + v
 }
 
-// directiveExecTarget returns the path-like exec_target value for
-// directives that resolve to a runnable binary. AuthorizedKeysCommand
-// and ForceCommand are the two; everything else returns "".
-//
-// Quoting convention: if the whole value is surrounded by double
-// quotes, the quoted content IS the full path -- sshd passes the
-// quoted string to sh -c verbatim, so spaces inside the quotes are
-// part of the path. If the value is NOT quoted, the first
-// whitespace-delimited token is the binary and the rest is
-// arguments; only the binary is returned as exec_target.
-func directiveExecTarget(keyword, value string) string {
+// directiveArgs splits a directive value into its arguments the way sshd
+// does for signal purposes: an optional '=' after the keyword is dropped,
+// double quotes group and are removed, and an unquoted '#' that starts an
+// argument begins a comment. The canonical form (content_norm_sha256) is
+// NOT derived from this.
+func directiveArgs(value string) []string {
+	v := strings.TrimSpace(value)
+	v = strings.TrimSpace(strings.TrimPrefix(v, "="))
+	var out []string
+	for v != "" && v[0] != '#' {
+		var arg string
+		if v[0] == '"' {
+			end := strings.IndexByte(v[1:], '"')
+			if end < 0 {
+				arg, v = v[1:], ""
+			} else {
+				arg, v = v[1:1+end], v[2+end:]
+			}
+		} else if i := strings.IndexAny(v, " \t"); i >= 0 {
+			arg, v = v[:i], v[i:]
+		} else {
+			arg, v = v, ""
+		}
+		out = append(out, arg)
+		v = strings.TrimLeft(v, " \t")
+	}
+	return out
+}
+
+// directiveCommand returns the argv of directives that make sshd run a
+// program: AuthorizedKeysCommand, AuthorizedPrincipalsCommand, ForceCommand
+// and Subsystem (past the subsystem name). Built-ins such as internal-sftp
+// and "none" yield nil. A quoted first argument is a path in its own right,
+// blanks included, because that is how both sshd and the shell read it.
+func directiveCommand(keyword, value string) []string {
+	args := directiveArgs(value)
 	switch strings.ToLower(keyword) {
-	case "authorizedkeyscommand", "forcecommand":
-		v := strings.TrimSpace(value)
-		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
-			return v[1 : len(v)-1]
+	case "authorizedkeyscommand", "authorizedprincipalscommand", "forcecommand":
+	case "subsystem":
+		if len(args) < 2 {
+			return nil
 		}
-		if i := strings.IndexAny(v, " \t"); i > 0 {
-			v = v[:i]
-		}
-		return v
+		args = args[1:]
+	default:
+		return nil
+	}
+	if len(args) == 0 || strings.EqualFold(args[0], "none") || args[0] == "internal-sftp" {
+		return nil
+	}
+	return args
+}
+
+// directiveExecTarget returns the program a directive runs, or "".
+func directiveExecTarget(keyword, value string) string {
+	if cmd := directiveCommand(keyword, value); len(cmd) > 0 {
+		return cmd[0]
 	}
 	return ""
 }
@@ -192,14 +228,20 @@ func directiveExecTarget(keyword, value string) string {
 func directiveSignals(keyword, value string) []string {
 	var out []string
 	kw := strings.ToLower(keyword)
-	val := strings.ToLower(normalizeValue(value))
+	val := ""
+	args := directiveArgs(value)
+	if len(args) > 0 {
+		val = strings.ToLower(args[0])
+	}
 	if kw == "permitrootlogin" && val == "yes" {
 		out = append(out, core.SignalSSHDPermitRootLoginYes)
 	}
-	if kw == "authorizedkeyscommand" {
+	if kw == "authorizedkeyscommand" && val != "" && val != "none" {
 		out = append(out, core.SignalSSHDAuthorizedKeysCommand)
 	}
-	if kw == "permituserenvironment" && val == "yes" {
+	// Any value but "no" lets ~/.ssh/environment through: "yes", or a pattern
+	// list such as "LD_*".
+	if kw == "permituserenvironment" && val != "" && val != "no" {
 		out = append(out, core.SignalSSHDPermitUserEnvironment)
 	}
 	if (kw == "setenv" || kw == "acceptenv") && mentionsDangerousEnv(value) {
@@ -230,6 +272,14 @@ func mentionsDangerousEnv(value string) bool {
 	}) {
 		if tok == "ENV" {
 			return true
+		}
+		// AcceptEnv takes patterns: "*" or "LD_*" admit the same variables.
+		if strings.ContainsAny(tok, "*?") {
+			for _, v := range append([]string{"ENV"}, dangerousEnvVars...) {
+				if ok, _ := path.Match(strings.Trim(tok, `"`), v); ok {
+					return true
+				}
+			}
 		}
 	}
 	return false

@@ -1,9 +1,6 @@
 package core
 
-import (
-	"bufio"
-	"strings"
-)
+import "strings"
 
 // ExtractExecTarget scans a profile script body for the first command
 // that names a concrete absolute-path binary, and returns it. The
@@ -35,10 +32,7 @@ import (
 // basename, and a worm whose profile-arm both sources and execs the
 // same payload still maps to one cluster.
 func ExtractExecTarget(body []byte) string {
-	sc := bufio.NewScanner(strings.NewReader(string(body)))
-	// 1 MiB is generous; the entries we care about are well under
-	// 4 KiB. Bigger lines are not interesting persistence shape.
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := NewLineScanner(body)
 	for sc.Scan() {
 		line := sc.Text()
 		trimmed := strings.TrimLeft(line, " \t")
@@ -80,16 +74,17 @@ func ExtractExecTarget(body []byte) string {
 //	export BASH_ENV="/opt/.envhook"
 //	ENV='/opt/.envhook'
 //
-// The key must match EXACTLY `BASH_ENV` or `ENV` (so MY_ENV=… and
-// BASH_ENVX=… do not match). Surrounding single/double quotes are
+// LD_PRELOAD= and LD_AUDIT= are the same primitive one level down (a library
+// in every process of the session) and are matched as well.
+//
+// The key must match EXACTLY (so MY_ENV=… and BASH_ENVX=… do not match). Surrounding single/double quotes are
 // stripped from the value. The value must be a clean absolute path:
 // relative paths, $-expanded values (`$HOME/.h`), and anything with
 // shell metacharacters are rejected and return "" — those are inline
 // code best left to LFA singleton stacking, mirroring the
 // PROMPT_COMMAND non-decision. First match wins.
 func ExtractEnvHookTarget(body []byte) string {
-	sc := bufio.NewScanner(strings.NewReader(string(body)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := NewLineScanner(body)
 	for sc.Scan() {
 		line := strings.TrimLeft(sc.Text(), " \t")
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -104,11 +99,19 @@ func ExtractEnvHookTarget(body []byte) string {
 			continue
 		}
 		key := strings.TrimRight(line[:eq], " \t")
-		if key != "BASH_ENV" && key != "ENV" {
+		val := strings.TrimLeft(line[eq+1:], " \t")
+		switch key {
+		case "BASH_ENV", "ENV":
+			val = unquoteEnvValue(val)
+		case "LD_PRELOAD", "LD_AUDIT":
+			// A list separated by colons or blanks; judge its first entry.
+			val = unquoteEnvValue(val)
+			if i := strings.IndexAny(val, ": "); i > 0 {
+				val = val[:i]
+			}
+		default:
 			continue
 		}
-		val := strings.TrimLeft(line[eq+1:], " \t")
-		val = unquoteEnvValue(val)
 		if t := firstAbsToken(val); t != "" {
 			return t
 		}

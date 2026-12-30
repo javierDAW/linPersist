@@ -48,6 +48,8 @@ import (
 	"syscall"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/jarmidaw/linpersist/internal/core"
 )
 
@@ -82,6 +84,8 @@ var scriptDirs = []string{
 	"/var/lib/cloud/scripts/per-boot",
 	"/var/lib/cloud/scripts/per-instance",
 	"/var/lib/cloud/scripts/per-once",
+	"/var/lib/cloud/scripts/vendor",
+	"/var/lib/cloud/instance/scripts", // scripts delivered as user-data
 }
 
 // DefaultMaxFileSize bounds one cloud-init artefact. cloud.cfg.d
@@ -171,7 +175,7 @@ func (m *Module) collectConfigFile(ctx context.Context, logical string, emit fun
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -206,7 +210,7 @@ func (m *Module) walkConfigDir(ctx context.Context, logicalDir string, emit func
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		if !strings.HasSuffix(name, ".cfg") {
@@ -214,7 +218,7 @@ func (m *Module) walkConfigDir(ctx context.Context, logicalDir string, emit func
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -247,12 +251,12 @@ func (m *Module) walkScriptDir(ctx context.Context, logicalDir string, emit func
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -291,6 +295,7 @@ func (m *Module) processConfig(logical, real string, info os.FileInfo, emit func
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex(raw),
 		ContentSnippet:    snippet(string(raw)),
+		FullExecLine:      cloudCommands(raw),
 	}
 	core.FillFileMeta(&rec, info)
 	rec.Signals = core.DedupSignals(m.baseSignals(info, logical))
@@ -323,6 +328,7 @@ func (m *Module) processScript(logical, real string, info os.FileInfo, emit func
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex(raw),
 		ContentSnippet:    snippet(string(raw)),
+		FullExecLine:      string(raw),
 		ExecTarget:        logical,
 		ExecTargetSHA256:  core.HashHex(raw),
 	}
@@ -380,21 +386,6 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 	return out
 }
 
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
-}
-
 func isSystemPath(p string) bool {
 	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/", "/var/lib/cloud/"} {
 		if strings.HasPrefix(p, prefix) {
@@ -420,4 +411,33 @@ func errnoCode(err error) string {
 		return "EACCES"
 	}
 	return "IO_ERROR"
+}
+
+// cloudCommands renders bootcmd and runcmd as shell lines for the
+// behavioral scan. An entry is a string or an argv list.
+func cloudCommands(raw []byte) string {
+	var cfg struct {
+		Bootcmd []any `yaml:"bootcmd"`
+		Runcmd  []any `yaml:"runcmd"`
+	}
+	// A cloud.cfg with other quirks still yields what could be decoded.
+	_ = yaml.Unmarshal(raw, &cfg)
+	var lines []string
+	for _, e := range append(cfg.Bootcmd, cfg.Runcmd...) {
+		switch v := e.(type) {
+		case string:
+			lines = append(lines, v)
+		case []any:
+			argv := make([]string, 0, len(v))
+			for _, a := range v {
+				s := fmt.Sprint(a)
+				if strings.ContainsAny(s, " \t|;&") {
+					s = "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+				}
+				argv = append(argv, s)
+			}
+			lines = append(lines, strings.Join(argv, " "))
+		}
+	}
+	return strings.Join(lines, "\n")
 }

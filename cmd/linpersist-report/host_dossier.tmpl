@@ -29,6 +29,10 @@
 </header>
 
 <main class="dossier">
+{{- if .Dossier.CollectionFailures }}
+<div class="banner-warn">⚠ These modules did not finish, so their findings are missing or partial:
+  {{ range .Dossier.CollectionFailures }}<code>{{ .Module }}</code> ({{ .Code }}) {{ end }}</div>
+{{- end }}
 
 <section class="pane active">
   <h2>Host</h2>

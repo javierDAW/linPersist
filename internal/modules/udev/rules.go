@@ -1,9 +1,10 @@
 package udev
 
 import (
-	"bufio"
-	"bytes"
+	"regexp"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // parseRules walks the raw bytes of a udev *.rules file and returns
@@ -18,8 +19,7 @@ import (
 //
 // Each surviving logical line is one rule.
 func parseRules(raw []byte) []string {
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	var physical []string
 	for sc.Scan() {
 		physical = append(physical, sc.Text())
@@ -126,82 +126,34 @@ func normalizeRule(line string) string {
 	return b.String()
 }
 
-// extractAssignmentValue scans a canonicalized rule line for the FIRST
-// triple whose key matches keyName (case-sensitive against the
-// uppercase form) and whose operator is `=`, `+=`, or `:=`. Returns
-// the quoted value (with the surrounding `"` stripped) and ok=true on
-// a hit. The match is anchored on word boundaries so a key like
-// `RUN_FOO` will not match `RUN`.
-func extractAssignmentValue(line, keyName string) (string, bool) {
-	// We accept the key case-insensitively for robustness.
-	upper := strings.ToUpper(line)
-	keyUpper := strings.ToUpper(keyName)
-	i := 0
-	for i < len(upper) {
-		idx := strings.Index(upper[i:], keyUpper)
-		if idx < 0 {
-			return "", false
-		}
-		pos := i + idx
-		// require word-boundary before (start of line, ',', or
-		// whitespace).
-		if pos > 0 {
-			prev := line[pos-1]
-			if prev != ' ' && prev != '\t' && prev != ',' {
-				i = pos + 1
-				continue
-			}
-		}
-		// position after the key
-		j := pos + len(keyUpper)
-		// allow a curly-brace-qualified form like RUN{program}+=...
-		if j < len(line) && line[j] == '{' {
-			closeIdx := strings.IndexByte(line[j:], '}')
-			if closeIdx < 0 {
-				i = pos + 1
-				continue
-			}
-			j += closeIdx + 1
-		}
-		// expect operator: =, +=, :=
-		// optional whitespace
-		for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
-			j++
-		}
-		if j >= len(line) {
-			return "", false
-		}
+// ruleKeyRe matches one KEY{attr}<op>"value" element of a canonical rule.
+// The value may hold escaped quotes.
+var ruleKeyRe = regexp.MustCompile(`(?i)(?:^|[,\s])(RUN|PROGRAM|IMPORT)(?:\{([^}]*)\})?\s*(==|!=|\+=|:=|=)\s*e?"((?:[^"\\]|\\.)*)"`)
+
+// ruleCommands returns every command line a rule makes udev execute, in
+// order: RUN and RUN{program}, PROGRAM (which runs with "==" as well as "="),
+// and IMPORT{program}. RUN{builtin} names an internal udev function, not a
+// program. hasRun covers RUN; hasProgram covers PROGRAM and IMPORT{program}.
+func ruleCommands(canon string) (cmds []string, hasRun, hasProgram bool) {
+	for _, m := range ruleKeyRe.FindAllStringSubmatch(canon, -1) {
+		key, attr, op := strings.ToUpper(m[1]), strings.ToLower(m[2]), m[3]
+		val := strings.ReplaceAll(m[4], `\"`, `"`)
 		switch {
-		case line[j] == '=':
-			j++
-		case (line[j] == '+' || line[j] == ':') && j+1 < len(line) && line[j+1] == '=':
-			j += 2
+		case key == "RUN" && op != "==" && op != "!=":
+			hasRun = true
+			if attr == "builtin" {
+				continue
+			}
+		case key == "PROGRAM", key == "IMPORT" && attr == "program":
+			hasProgram = true
 		default:
-			i = pos + 1
 			continue
 		}
-		for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
-			j++
+		if strings.TrimSpace(val) != "" {
+			cmds = append(cmds, val)
 		}
-		if j >= len(line) || line[j] != '"' {
-			return "", false
-		}
-		j++
-		// Read until matching unescaped '"'.
-		start := j
-		for j < len(line) {
-			if line[j] == '\\' && j+1 < len(line) {
-				j += 2
-				continue
-			}
-			if line[j] == '"' {
-				return line[start:j], true
-			}
-			j++
-		}
-		return "", false
 	}
-	return "", false
+	return cmds, hasRun, hasProgram
 }
 
 // Normalize returns the canonical form of an entire udev rules file:
@@ -220,14 +172,4 @@ func Normalize(raw []byte) []byte {
 		b.WriteByte('\n')
 	}
 	return []byte(b.String())
-}
-
-// firstToken returns the first whitespace-separated token of s.
-func firstToken(s string) string {
-	s = strings.TrimLeft(s, " \t")
-	idx := strings.IndexAny(s, " \t")
-	if idx < 0 {
-		return s
-	}
-	return s[:idx]
 }

@@ -28,6 +28,9 @@ type loadResult struct {
 	// count). A non-zero value is surfaced in the report header so the
 	// analyst sees data-quality issues at a glance.
 	Skipped int
+	// NewerSchema counts records whose schema_version is above the one this
+	// binary knows: their fields may mean something else.
+	NewerSchema int
 }
 
 // load reads NDJSON from `input`. If `input` is a directory, every
@@ -102,7 +105,15 @@ func readFile(path string, res *loadResult) error {
 			if jerr := json.Unmarshal(line, &r); jerr != nil {
 				res.Skipped++
 				fmt.Fprintf(os.Stderr, "linpersist-report: parse error in %s: %v\n", path, jerr)
+			} else if r.Module == "" || r.SiteClass == "" {
+				// Valid JSON that is not a record (another tool's file, a
+				// summary line): counting it would add an <unknown> host.
+				res.Skipped++
+				fmt.Fprintf(os.Stderr, "linpersist-report: not a linpersist record in %s\n", path)
 			} else {
+				if r.SchemaV > core.SchemaVersion {
+					res.NewerSchema++
+				}
 				res.Records = append(res.Records, r)
 			}
 		}

@@ -1,9 +1,10 @@
 package atjobs
 
 import (
-	"bufio"
 	"bytes"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // shellHeredocPrefix is the line atd writes immediately before the
@@ -22,11 +23,10 @@ const shellHeredocPrefix = "${SHELL:-/bin/sh}"
 // user and per session and would defeat frequency stacking if hashed
 // alongside the actual job content.
 func extractBody(raw []byte) (body []byte, structured bool) {
-	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc := core.NewLineScanner(raw)
 	// Bump buffer for unusually large jobs (the default 64 KiB cap
 	// would truncate a multi-megabyte payload; 1 MiB is plenty since
 	// the spool file is bounded by Options.MaxFileSize anyway).
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	var marker string
 	var capturing bool
@@ -110,8 +110,7 @@ func Normalize(raw []byte) []byte {
 // different cosmetic noise produce the same content_norm_sha256.
 func normalizeShell(raw []byte) []byte {
 	var out bytes.Buffer
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), " \t")
 		if line == "" {

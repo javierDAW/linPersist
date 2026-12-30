@@ -16,7 +16,10 @@ func TestProvenanceRegime(t *testing.T) {
 		{"none", func(r *Resolver) { r.pkgMgr = PkgMgrNone }, RegimePkgMgrNone},
 		{"build_error", func(r *Resolver) { r.pkgMgr = PkgMgrRpm; r.buildErr = errors.New("boom") }, RegimeBuildError},
 		{"timeout", func(r *Resolver) { r.pkgMgr = PkgMgrRpm; r.buildErr = context.DeadlineExceeded }, RegimeTimeoutDegraded},
-		{"timeout_wrapped", func(r *Resolver) { r.pkgMgr = PkgMgrRpm; r.buildErr = errors.New("rpm: " + context.DeadlineExceeded.Error()) }, RegimeBuildError},
+		{"timeout_wrapped", func(r *Resolver) {
+			r.pkgMgr = PkgMgrRpm
+			r.buildErr = errors.New("rpm: " + context.DeadlineExceeded.Error())
+		}, RegimeBuildError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

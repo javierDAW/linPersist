@@ -1041,6 +1041,24 @@ site_classes:
       does not parse (its grammar expects time fields). Column 3+ command's
       absolute argv0 is lifted to exec_target.
 
+  - site_class: git.hookspath
+    module: confexec
+    mitre: [T1546]
+    loci:
+      - /etc/gitconfig
+      - /root/.gitconfig
+      - /home/*/.gitconfig
+      - /root/.config/git/config
+      - /home/*/.config/git/config
+    status: implemented
+    test_coverage: unit
+    notes: |
+      A `core.hooksPath` redirect in git config makes git run its hooks from
+      the named directory on every operation in scope (commit/checkout/merge)
+      -- a quiet exec primitive on dev/CI/build hosts. The hooksPath value is
+      lifted to exec_target and gated on the usual non-package/tmp/orphan
+      co-indicators, so a settled vendor hooks dir stays silent.
+
   - site_class: logrotate.d
     module: confexec
     mitre: [T1546]
@@ -1127,6 +1145,45 @@ site_classes:
       BASH_ENV/ENV (script the shell sources) assignment has its absolute
       path lifted to exec_target. LD_LIBRARY_PATH (a search-dir list) and
       locale/toolkit vars are ignored. Owned vendor paths stay silent.
+
+  - site_class: systemd.managerconf
+    module: confexec
+    mitre: [T1574.006]
+    loci:
+      - /etc/systemd/{system,user}.conf
+      - /{etc,run,usr/lib,usr/local/lib}/systemd/{system,user}.conf.d/*.conf
+      - ~/.config/systemd/user.conf
+    status: implemented
+    test_coverage: unit
+    notes: |
+      DefaultEnvironment= / ManagerEnvironment= assignments of LD_PRELOAD,
+      LD_AUDIT, BASH_ENV and similar: they reach every service the manager
+      starts. Other settings are ignored.
+
+  - site_class: xinetd.d
+    module: confexec
+    mitre: [T1543]
+    loci:
+      - /etc/xinetd.conf
+      - /etc/xinetd.d/*
+      - /etc/inetd.conf
+      - /etc/inetd.d/*
+    status: implemented
+    test_coverage: unit
+    notes: |
+      Program run for each connection to a port. Disabled services are
+      skipped; tcpd is looked through.
+
+  - site_class: mount.shadow
+    module: mounts
+    mitre: [T1564.013]
+    loci:
+      - /proc/self/mountinfo
+    status: implemented
+    test_coverage: unit
+    notes: |
+      Mounts over a persistence directory (hides what is in it) or over
+      /proc/<pid> (hides the process). The covered files are not read.
 
   - site_class: xsession.d
     module: confexec

@@ -40,9 +40,10 @@ const mitreUdev = "T1546"
 
 var udevLoci = []string{
 	"/etc/udev/rules.d",
-	"/lib/udev/rules.d",
 	"/usr/lib/udev/rules.d",
+	"/lib/udev/rules.d",
 	"/run/udev/rules.d",
+	"/usr/local/lib/udev/rules.d",
 }
 
 // Options configures the udev module.
@@ -92,7 +93,7 @@ func (m *Module) SiteClasses() []string { return []string{"udev"} }
 // rule (one logical line after backslash-continuation join).
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
-	for _, dir := range udevLoci {
+	for _, dir := range core.DistinctDirs(m.resolve, udevLoci) {
 		if err := m.walkDir(ctx, dir, emit); err != nil {
 			errs = append(errs, err)
 		}
@@ -124,7 +125,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		if !strings.HasSuffix(name, ".rules") {
@@ -132,7 +133,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -178,35 +179,66 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, raw string) core.
 		ContentSHA256:     core.HashHexString(raw + "\n"),
 		ContentNormSHA256: core.HashHexString(canon + "\n"),
 		ContentSnippet:    snippet(canon),
-		FullExecLine:      canon, // Tier-B behavioral scan over the RUN+=/PROGRAM= directive
 	}
 	core.FillFileMeta(&rec, info)
 	rec.Signals = m.baseSignals(info)
 
 	// exec_target + directive-class signals.
-	if et, ok := extractAssignmentValue(canon, "RUN"); ok {
+	programs, hasRun, hasProgram := ruleCommands(canon)
+	if hasRun {
 		rec.Signals = appendUnique(rec.Signals, core.SignalUdevRunDirective)
-		// The value of RUN+= can be either "program args..." or
-		// "program:program args..." (older syntax uses RUN+= with
-		// a "program" key). Take the first whitespace-token.
-		first := firstToken(et)
-		if first != "" {
-			rec.ExecTarget = first
-			if strings.HasPrefix(first, "/") {
-				if sum, ok := core.HashFileCapped(m.resolve(first), m.opts.MaxFileSize); ok {
-					rec.ExecTargetSHA256 = sum
-				}
-			}
-			rec.Signals = m.execTargetSignals(rec.Signals, first)
-		}
 	}
-	if _, ok := extractAssignmentValue(canon, "PROGRAM"); ok {
+	if hasProgram {
 		rec.Signals = appendUnique(rec.Signals, core.SignalUdevProgramDirective)
+	}
+	rec.FullExecLine = strings.Join(programs, "\n")
+	if target := m.pickTarget(programs); target != "" {
+		rec.ExecTarget = target
+		if sum, ok := core.HashFileCapped(m.resolve(target), m.opts.MaxFileSize); ok && strings.HasPrefix(target, "/") {
+			rec.ExecTargetSHA256 = sum
+		}
+		rec.Signals = m.execTargetSignals(rec.Signals, target)
 	}
 
 	core.AnnotateExecTargetProvenance(&rec, m.opts.Provenance, rec.ExecTarget)
 	core.AnnotateLiveProcess(&rec, m.opts.LiveProcessSet, rec.ExecTarget)
 	return rec
+}
+
+// pickTarget chooses the exec_target of a rule that may run several
+// programs: the first one that is missing, unowned or under a temp
+// directory, else the first one. A payload appended to a vendor rule after
+// the vendor's own RUN must not hide behind it.
+func (m *Module) pickTarget(programs []string) string {
+	first := ""
+	for _, p := range programs {
+		argv := core.SplitCommand(p)
+		if len(argv) == 0 {
+			continue
+		}
+		t := argv[0]
+		if !strings.Contains(t, "/") {
+			// udev resolves bare names against its own helper directory.
+			for _, d := range []string{"/usr/lib/udev", "/lib/udev"} {
+				if _, err := os.Stat(m.resolve(filepath.Join(d, t))); err == nil {
+					t = filepath.Join(d, t)
+					break
+				}
+			}
+		}
+		if first == "" {
+			first = t
+		}
+		if !strings.HasPrefix(t, "/") {
+			continue
+		}
+		_, err := os.Stat(m.resolve(t))
+		_, st := m.opts.Provenance.LookupPath(t)
+		if core.UnderTmp(t) || errors.Is(err, fs.ErrNotExist) || st == core.PkgStatusOrphan {
+			return t
+		}
+	}
+	return first
 }
 
 func (m *Module) envelopeRecord(logical string, info os.FileInfo, errs []core.RecordError) core.Record {
@@ -267,20 +299,6 @@ func (m *Module) execTargetSignals(in []string, target string) []string {
 		}
 	}
 	return out
-}
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func isInterpreterInTmp(p string) bool {

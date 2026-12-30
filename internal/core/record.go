@@ -29,6 +29,10 @@ type Record struct {
 	SiteClass string   `json:"site_class"`
 	MITRE     []string `json:"mitre"`
 	Locus     string   `json:"locus"`
+	// LocusLinkTarget is the raw readlink(2) value when Locus is a symlink.
+	// The file metadata and hashes then describe the resolved target. Filled
+	// centrally by the emit sink.
+	LocusLinkTarget string `json:"locus_link_target,omitempty"`
 
 	OwnerUID *uint32    `json:"owner_uid,omitempty"`
 	OwnerGID *uint32    `json:"owner_gid,omitempty"`

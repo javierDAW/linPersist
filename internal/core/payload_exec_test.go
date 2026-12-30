@@ -114,3 +114,60 @@ func TestAnnotatePayloadExec(t *testing.T) {
 		}
 	})
 }
+
+func TestTmpPayload(t *testing.T) {
+	for line, want := range map[string]string{
+		"/tmp/.x -d":                              "/tmp/.x",
+		"FOO=bar /tmp/.x":                         "/tmp/.x",
+		"cd / && nice -n 10 /var/tmp/p":           "/var/tmp/p",
+		"bash /dev/shm/run.sh":                    "/dev/shm/run.sh",
+		"/usr/bin/env python3.11 -u /tmp/a.py":    "/tmp/a.py",
+		"/bin/sh -c 'sleep 5; exec /tmp/p'":       "/tmp/p",
+		`"/tmp/quoted" x`:                         "/tmp/quoted",
+		"//tmp/x":                                 "//tmp/x",
+		"ExecStart=-/bin/bash /tmp/p":             "/tmp/p",
+		"#!/bin/sh\nif true; then . /tmp/e; fi\n": "/tmp/e",
+		"find /tmp/cache -mtime +7 -delete":       "",
+		"/usr/bin/backup > /tmp/log":              "",
+		"[ -d /tmp/x ] && rm -rf /tmp/x":          "",
+		"/bin/sh -c 'cat /tmp/x'":                 "",
+		"# /tmp/x":                                "",
+		"/tmpfoo/x":                               "",
+	} {
+		if got := TmpPayload(line); got != want {
+			t.Errorf("TmpPayload(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestPromoteTmpPayload(t *testing.T) {
+	rec := Record{
+		ExecTarget: "/bin/bash", ExecTargetPkg: "bash", ExecTargetPkgStatus: "owned",
+		FullExecLine: "/bin/bash /tmp/linpersist-no-such-payload",
+	}
+	PromoteTmpPayload(&rec, NoopProvenance{}, time.Now(), 1<<20)
+	if rec.ExecTarget != "/tmp/linpersist-no-such-payload" || rec.ExecTargetPkg != "" {
+		t.Errorf("target not repointed: %+v", rec)
+	}
+	for _, want := range []string{SignalInterpreterInTmp, SignalExecTargetOrphan} {
+		if !hasSig(rec.Signals, want) {
+			t.Errorf("missing %s in %v", want, rec.Signals)
+		}
+	}
+}
+
+func TestTmpPayloadInlineScripts(t *testing.T) {
+	for line, want := range map[string]string{
+		"/bin/sh -c /tmp/p":                "/tmp/p",
+		"bash -lc 'cd / && /tmp/p'":        "/tmp/p",
+		"su - www -c '/tmp/p x'":           "/tmp/p",
+		"sh -c \"sh -c '/dev/shm/p'\"":     "/dev/shm/p",
+		"grep -c '/tmp/x' /etc/fstab":      "",
+		"tar -c '/tmp/x' -f /backup/x.tar": "",
+		"sh -c 'test -e /tmp/x || exit 0'": "",
+	} {
+		if got := TmpPayload(line); got != want {
+			t.Errorf("TmpPayload(%q) = %q, want %q", line, got, want)
+		}
+	}
+}

@@ -34,6 +34,7 @@ const mitreSysvInit = "T1037.004"
 var initdLoci = []string{
 	"/etc/init.d",
 	"/etc/rc.d/init.d",
+	"/etc/local.d", // OpenRC local service (*.start, *.stop)
 }
 
 // rcLocalFiles are single-file fixed-path init scripts. /etc/rc.local
@@ -126,7 +127,7 @@ func (m *Module) SiteClasses() []string {
 // enablement symlink.
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
-	for _, dir := range initdLoci {
+	for _, dir := range core.DistinctDirs(m.resolve, initdLoci) {
 		if err := m.walkInitd(ctx, dir, emit); err != nil {
 			errs = append(errs, err)
 		}
@@ -136,7 +137,7 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 			errs = append(errs, err)
 		}
 	}
-	for _, dir := range runlevelLoci {
+	for _, dir := range core.DistinctDirs(m.resolve, runlevelLoci) {
 		if err := m.walkRunlevel(ctx, dir, emit); err != nil {
 			errs = append(errs, err)
 		}
@@ -152,7 +153,16 @@ func (m *Module) collectStaticFile(ctx context.Context, logical string, emit fun
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	// RHEL ships /etc/rc.local as a link to rc.d/rc.local, which is collected
+	// under its own name.
+	if t := core.LinkTarget(real); t != "" {
+		for _, p := range rcLocalFiles {
+			if p != logical && absLink(logical, t) == p {
+				return nil
+			}
+		}
+	}
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -199,7 +209,12 @@ func (m *Module) walkInitd(ctx context.Context, logicalDir string, emit func(cor
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		// An alias of another init script is covered by its target; a link
+		// that leaves the init directories is a script of its own.
+		if t := core.LinkTarget(real); t != "" && m.targetInsideInitdLoci(absLink(logical, t)) {
+			continue
+		}
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -237,6 +252,13 @@ func (m *Module) walkRunlevel(ctx context.Context, logicalDir string, emit func(
 		real := filepath.Join(realDir, name)
 		info, err := os.Lstat(real)
 		if err != nil {
+			continue
+		}
+		if info.Mode().IsRegular() {
+			// rc runs S??/K?? entries whether or not they are links.
+			if name[0] == 'S' || name[0] == 'K' {
+				m.processInitFile(ctx, logical, real, info, emit)
+			}
 			continue
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
@@ -282,10 +304,7 @@ func (m *Module) processRunlevelSymlink(ctx context.Context, logical, real strin
 	if err != nil {
 		return
 	}
-	absTarget := target
-	if !filepath.IsAbs(absTarget) {
-		absTarget = filepath.Clean(filepath.Join(filepath.Dir(logical), absTarget))
-	}
+	absTarget := absLink(logical, target)
 	if m.targetInsideInitdLoci(absTarget) {
 		// Internal symlink: the init.d/* target is emitted by its
 		// own walk pass.
@@ -402,17 +421,16 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 	}
 	return out
 }
+func absLink(logical, target string) string {
+	if filepath.IsAbs(target) {
+		return filepath.Clean(target)
+	}
+	return filepath.Join(filepath.Dir(logical), target)
+}
+
 func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
+	if core.SkipDirEntry(name) {
 		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
 	}
 	// Documentation files mixed into init.d directories. The
 	// distro-shipped initscripts package on RHEL / CentOS / AmazonLinux

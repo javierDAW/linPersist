@@ -58,8 +58,10 @@ checks that reject any commit that would introduce one.
   systemd units, or shell hooks. Removing the binary from disk
   removes the agent entirely.
 - **No mutation of inspected artifacts.** Every file is opened
-  read-only. Inspected files retain their original `atime`,
-  `mtime`, `ctime`, mode, and content.
+  read-only. Inspected files keep their `mtime`, `ctime`, mode and
+  content. Their `atime` is kept too (`O_NOATIME`) when the agent runs as
+  root or owns the file. Listing a directory can update that directory's
+  `atime`, and so can reading the package database or running `rpm`.
 - **No execution of inspected payloads.** When the agent records
   that, e.g., a cron entry invokes `/tmp/.payload`, it does not
   execute `/tmp/.payload` — only records the reference.
@@ -97,11 +99,11 @@ schema is documented in `internal/core/record.go`, summarised here:
 | Detection signals | `signals[]` — a list of named conditions the agent observed (e.g. `interpreter_in_tmp`, `world_writable`, `non_package_path`) |
 | Errors | `errors[]` — per-field error envelopes when a read or parse failed; the rest of the record is still emitted |
 
-Records carry **no plaintext usernames** under `--redact-pii`. Under
-the default mode, group memberships and account names visible in
-`/etc/passwd` and `/etc/group` are emitted verbatim because they
-are needed for stacking — discuss with the client whether to
-enable `--redact-pii` for delivery copies.
+Records **do carry plaintext account names**: those in `/etc/passwd`,
+`/etc/group`, home directory paths and `authorized_keys` comments are
+emitted as they are, because stacking needs them. There is no option to
+redact them. If the client requires it, agree on how to pseudonymize the
+NDJSON before it leaves their environment.
 
 ## 4. Footprint and operational impact
 
@@ -111,7 +113,7 @@ no other significant load:
 | Metric | Value |
 |---|---|
 | Wall-clock per invocation | < 1 second on a typical host (`< 5s` worst case on hosts with very large `/usr/bin` and slow rpm) |
-| Resident memory peak | < 30 MB |
+| Resident memory peak | about 85 MB on a host with a large package database (measured on Ubuntu 24.04, Go 1.23), most of it the package index; under 20 MB with `--no-provenance` |
 | CPU | One core, < 10 % during the run |
 | Disk reads | bounded by the size of inspected files (typically < 100 MB total per host) |
 | Disk writes | 0 (or `--output` size, if used) |
@@ -338,6 +340,8 @@ they are honest engagement limits, not silent gaps:
   `fetch_piped_to_interpreter`; the data-pipeline forms `… | python3 parse.py`
   and `… | python3 -c '…'` stay **excluded** (the pipe is data, not the
   program — the FP class that kept interpreters out originally). The
+  Command substitution (`sh -c "$(curl …)"`, `eval "$(curl …)"`) runs the
+  fetched bytes just the same and also fires it. The
   `sysv`/`motd`/`at` loci were wired in (FullExecLine populated), so Tier-B now
   scans them.
 - **Tier-C — semantic malice with no behavioral tell (irreducible).** Beyond
@@ -346,8 +350,7 @@ they are honest engagement limits, not silent gaps:
   adjacency) — e.g. `systemd-run /opt/app/update.sh` where `update.sh`
   itself does the fetch; an inline `python3 -c`/`perl -e` body whose
   *semantics* are malicious (recorded as `shell_indirect`, an LFA singleton,
-  never decoded — the §8.1 inline-code boundary); a fetch laundered through
-  command substitution `sh -c "$(curl …)"`; or an interpreter-native socket
+  never decoded — the §8.1 inline-code boundary); or an interpreter-native socket
   reverse shell — has no structural tell a point-in-time disk walk can see.
   This is **triage by the analyst + behavioral EDR**, not adjudication.
   The two Tier-B signals are cost-raisers that convert the commodity

@@ -23,18 +23,18 @@ jobs:
     name: make all
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          # Supported Go (1.22 is out of support). check-latest:false pins to
-          # the runner's stable 1.23.x rather than always grabbing newest.
-          go-version: '1.23'
+          # Exact patch, so a CI result can be reproduced. Go 1.23 no longer
+          # gets security fixes: bump it here and in release.yml together.
+          go-version: '1.23.12'
           check-latest: false
 
       - name: Cache modules
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             ~/.cache/go-build
@@ -60,9 +60,12 @@ jobs:
             -o dist/linpersist-linux-amd64 ./cmd/linpersist
           ./tools/verify_static.sh dist/linpersist-linux-amd64
 
+      - name: Portability gate (every arch, both binaries)
+        run: ./tools/portability_test.sh
+
       - name: Upload dist artifacts
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: linpersist-bins
           path: dist/
@@ -73,14 +76,14 @@ jobs:
     runs-on: ubuntu-latest
     needs: gate
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          # Supported Go (1.22 is out of support). check-latest:false pins to
-          # the runner's stable 1.23.x rather than always grabbing newest.
-          go-version: '1.23'
+          # Exact patch, so a CI result can be reproduced. Go 1.23 no longer
+          # gets security fixes: bump it here and in release.yml together.
+          go-version: '1.23.12'
           check-latest: false
 
       - name: Install DuckDB CLI
@@ -88,6 +91,7 @@ jobs:
           set -eux
           curl -fsSL -o /tmp/duckdb.zip \
             https://github.com/duckdb/duckdb/releases/download/v1.1.3/duckdb_cli-linux-amd64.zip
+          echo "efd0fccdb1a28d9ec7a6ebfcde59900068b8ba43a846c9b553c0fd2bbe4acf43  /tmp/duckdb.zip" | sha256sum -c -
           unzip -d "$RUNNER_TEMP/duckdb" /tmp/duckdb.zip
           "$RUNNER_TEMP/duckdb/duckdb" -version
           echo "DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"

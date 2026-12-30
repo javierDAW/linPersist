@@ -21,13 +21,13 @@
 package ssh
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -94,41 +94,149 @@ func (m *Module) SiteClasses() []string {
 	return []string{"ssh.authkeys", "ssh.sshrc"}
 }
 
-// Collect walks every configured authorized_keys locus.
+// Collect walks every authorized_keys and sshrc locus: the compiled-in
+// defaults, plus whatever sshd_config's AuthorizedKeysFile points at.
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
+	homes := append([]string{"/root"}, core.HomeDirs(m.resolve)...)
 
-	// /etc/ssh/authorized_keys (used by AuthorizedKeysFile when configured
-	// to read from a shared file). Rare but legal.
-	if err := m.collectAuthkeysFile(ctx, "/etc/ssh/authorized_keys", emit); err != nil {
+	files := []string{"/etc/ssh/authorized_keys"}
+	for _, h := range homes {
+		files = append(files,
+			filepath.Join(h, ".ssh", "authorized_keys"),
+			filepath.Join(h, ".ssh", "authorized_keys2"))
+	}
+	defaults := map[string]bool{}
+	for _, d := range files {
+		defaults[d] = true
+	}
+	files = append(files, m.configuredKeyFiles(homes)...)
+
+	service := m.serviceHomes()
+	emitKey := func(rec core.Record) {
+		if rec.ExecTargetSHA256 != "" { // a key, not an error envelope
+			if home, ok := strings.CutSuffix(filepath.Dir(rec.Locus), "/.ssh"); ok && service[home] && rec.ExecTarget == "" {
+				rec.Signals = append(rec.Signals, core.SignalSSHKeyServiceAccount)
+			}
+			if !defaults[rec.Locus] && !strings.HasPrefix(rec.Locus, "/etc/ssh/") {
+				rec.Signals = append(rec.Signals, core.SignalSSHKeyRelocated)
+			}
+		}
+		emit(rec)
+	}
+
+	if err := m.collectAuthkeysDir(ctx, "/etc/ssh/authorized_keys.d", emitKey); err != nil {
 		errs = append(errs, err)
 	}
-	// /etc/ssh/authorized_keys.d/<user> drop-in directory.
-	if err := m.collectAuthkeysDir(ctx, "/etc/ssh/authorized_keys.d", emit); err != nil {
-		errs = append(errs, err)
-	}
-	// /root/.ssh/authorized_keys{,2}
-	for _, name := range []string{"authorized_keys", "authorized_keys2"} {
-		if err := m.collectAuthkeysFile(ctx, filepath.Join("/root/.ssh", name), emit); err != nil {
+	seen := map[string]bool{}
+	for _, f := range files {
+		if seen[f] || filepath.Dir(f) == "/etc/ssh/authorized_keys.d" {
+			continue
+		}
+		seen[f] = true
+		if err := m.collectAuthkeysFile(ctx, f, emitKey); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	// /home/<user>/.ssh/authorized_keys{,2}
-	if err := m.collectHomeAuthkeys(ctx, "/home", emit); err != nil {
-		errs = append(errs, err)
-	}
 	// sshrc / ~/.ssh/rc -- per-session exec hooks.
-	if err := m.collectSSHRCFile(ctx, "/etc/ssh/sshrc", emit); err != nil {
-		errs = append(errs, err)
+	rcs := []string{"/etc/ssh/sshrc"}
+	for _, h := range homes {
+		rcs = append(rcs, filepath.Join(h, ".ssh", "rc"))
 	}
-	if err := m.collectSSHRCFile(ctx, "/root/.ssh/rc", emit); err != nil {
-		errs = append(errs, err)
+	for _, f := range rcs {
+		if err := m.collectSSHRCFile(ctx, f, emit); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	if err := m.collectHomeSSHRC(ctx, "/home", emit); err != nil {
-		errs = append(errs, err)
-	}
-
 	return errors.Join(errs...)
+}
+
+// serviceHomes returns the homes of system accounts (uid 1-999) that live
+// outside /home and are not shared with a regular account.
+func (m *Module) serviceHomes() map[string]bool {
+	raw, err := core.ReadFileCapped(m.resolve("/etc/passwd"), 16<<20)
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	sc := core.NewLineScanner(raw)
+	for sc.Scan() {
+		f := strings.Split(sc.Text(), ":")
+		if len(f) < 6 || !strings.HasPrefix(f[5], "/") {
+			continue
+		}
+		home := filepath.Clean(f[5])
+		uid, err := strconv.Atoi(f[2])
+		system := err == nil && uid > 0 && uid < 1000 && !strings.HasPrefix(home, "/home/") && home != "/root"
+		if prev, seen := out[home]; seen {
+			system = system && prev
+		}
+		out[home] = system
+	}
+	return out
+}
+
+// configuredKeyFiles returns the files named by AuthorizedKeysFile in
+// sshd_config and its drop-ins (global or inside a Match block), with the
+// %h/%u/%% tokens expanded. A relocated key file is a classic way to keep
+// access where nobody greps ~/.ssh.
+func (m *Module) configuredKeyFiles(homes []string) []string {
+	confs := []string{"/etc/ssh/sshd_config"}
+	if ents, err := os.ReadDir(m.resolve("/etc/ssh/sshd_config.d")); err == nil {
+		for _, e := range ents {
+			if strings.HasSuffix(e.Name(), ".conf") {
+				confs = append(confs, filepath.Join("/etc/ssh/sshd_config.d", e.Name()))
+			}
+		}
+	}
+	var out []string
+	for _, c := range confs {
+		raw, err := core.ReadFileCapped(m.resolve(c), m.opts.MaxFileSize)
+		if err != nil {
+			continue
+		}
+		sc := core.NewLineScanner(raw)
+		for sc.Scan() {
+			f := strings.FieldsFunc(sc.Text(), func(r rune) bool {
+				return r == ' ' || r == '\t' || r == '=' || r == '"'
+			})
+			if len(f) < 2 || !strings.EqualFold(f[0], "AuthorizedKeysFile") {
+				continue
+			}
+			for _, pat := range f[1:] {
+				if strings.HasPrefix(pat, "#") || strings.EqualFold(pat, "none") {
+					break
+				}
+				out = append(out, m.expandKeyFile(pat, homes)...)
+			}
+		}
+	}
+	return out
+}
+
+// expandKeyFile resolves one AuthorizedKeysFile pattern to logical paths.
+func (m *Module) expandKeyFile(pat string, homes []string) []string {
+	if !strings.HasPrefix(pat, "/") && !strings.HasPrefix(pat, "%h") {
+		pat = "%h/" + pat
+	}
+	if strings.HasPrefix(pat, "%h") {
+		var out []string
+		for _, h := range homes {
+			out = append(out, filepath.Clean(strings.NewReplacer(
+				"%%", "%", "%h", h, "%u", filepath.Base(h)).Replace(pat)))
+		}
+		return out
+	}
+	if !strings.Contains(pat, "%u") {
+		return []string{filepath.Clean(strings.ReplaceAll(pat, "%%", "%"))}
+	}
+	// The user list is unknowable here (LDAP, SSSD); take what exists.
+	hits, _ := filepath.Glob(m.resolve(strings.NewReplacer("%%", "%", "%u", "*").Replace(pat)))
+	var out []string
+	for _, h := range hits {
+		out = append(out, "/"+strings.TrimPrefix(strings.TrimPrefix(h, m.opts.Root), "/"))
+	}
+	return out
 }
 
 // collectSSHRCFile emits a record for an sshrc / ~/.ssh/rc shell hook if
@@ -141,18 +249,24 @@ func (m *Module) collectSSHRCFile(ctx context.Context, logical string, emit func
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return nil // EACCES etc.: best-effort, skip
+		emit(m.envelopeRecord("ssh.sshrc", logical, nil, []core.RecordError{
+			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+		}))
+		return nil
 	}
 	if !info.Mode().IsRegular() {
 		return nil
 	}
 	body, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
+		emit(m.envelopeRecord("ssh.sshrc", logical, info, []core.RecordError{
+			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+		}))
 		return nil
 	}
 	rec := core.Record{
@@ -162,9 +276,11 @@ func (m *Module) collectSSHRCFile(ctx context.Context, logical string, emit func
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(string(body)),
 		ContentNormSHA256: core.HashHexString(string(body)),
+		ContentSnippet:    snippet(string(body)),
+		FullExecLine:      string(body),
 	}
 	core.FillFileMeta(&rec, info)
-	signals := []string{core.SignalSSHRCPresent}
+	signals := append(m.baseSignals(info, logical), core.SignalSSHRCPresent)
 	if target := core.ExtractExecTarget(body); target != "" {
 		rec.ExecTarget = target
 		signals = append(signals, m.execTargetSignals(target)...)
@@ -173,27 +289,6 @@ func (m *Module) collectSSHRCFile(ctx context.Context, logical string, emit func
 	core.AnnotateExecTargetProvenance(&rec, m.opts.Provenance, rec.ExecTarget)
 	core.AnnotateLiveProcess(&rec, m.opts.LiveProcessSet, rec.ExecTarget)
 	emit(rec)
-	return nil
-}
-
-// collectHomeSSHRC walks /home/<user>/.ssh/rc for every home subdir.
-func (m *Module) collectHomeSSHRC(ctx context.Context, logicalDir string, emit func(core.Record)) error {
-	realDir := m.resolve(logicalDir)
-	entries, err := os.ReadDir(realDir)
-	if err != nil {
-		return nil // missing /home or unreadable: best-effort
-	}
-	for _, e := range entries {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !e.IsDir() {
-			continue
-		}
-		if err := m.collectSSHRCFile(ctx, filepath.Join(logicalDir, e.Name(), ".ssh", "rc"), emit); err != nil {
-			_ = err
-		}
-	}
 	return nil
 }
 
@@ -212,14 +307,14 @@ func (m *Module) collectAuthkeysFile(ctx context.Context, logical string, emit f
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		// EACCES surfaces as an envelope record; other errors propagate.
 		if errors.Is(err, fs.ErrPermission) {
-			emit(m.envelopeRecord(logical, nil, []core.RecordError{
+			emit(m.envelopeRecord("ssh.authkeys", logical, nil, []core.RecordError{
 				{Field: "content_sha256", Code: "EACCES", Msg: err.Error()},
 			}))
 			return nil
@@ -252,12 +347,12 @@ func (m *Module) collectAuthkeysDir(ctx context.Context, logicalDir string, emit
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipDirEntry(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -269,55 +364,21 @@ func (m *Module) collectAuthkeysDir(ctx context.Context, logicalDir string, emit
 	return nil
 }
 
-// collectHomeAuthkeys enumerates /home/, and for each subdir
-// attempts to read .ssh/authorized_keys and .ssh/authorized_keys2.
-// Missing or unreadable files are tolerated silently per-user
-// (an EACCES surfaces as an envelope record).
-func (m *Module) collectHomeAuthkeys(ctx context.Context, logicalDir string, emit func(core.Record)) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	realDir := m.resolve(logicalDir)
-	entries, err := os.ReadDir(realDir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("readdir %s: %w", logicalDir, err)
-	}
-	for _, e := range entries {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !e.IsDir() {
-			continue
-		}
-		for _, name := range []string{"authorized_keys", "authorized_keys2"} {
-			logical := filepath.Join(logicalDir, e.Name(), ".ssh", name)
-			if err := m.collectAuthkeysFile(ctx, logical, emit); err != nil {
-				// best-effort: log via the errors join would be nicer but
-				// keeps the per-user walk inside Collect's error budget
-				_ = err
-			}
-		}
-	}
-	return nil
-}
-
 // processAuthkeysFile reads the file, scans non-comment non-blank
-// lines, parses each, and emits one record per well-formed key line.
-// Malformed lines are silently skipped in v0.1.0.
+// lines, parses each, and emits one record per well-formed key line. Lines
+// sshd would reject produce a single PARSE_ERROR envelope for the file. It
+// names line numbers only: the text could be anything, secrets included.
 func (m *Module) processAuthkeysFile(ctx context.Context, logical, real string, info os.FileInfo, emit func(core.Record)) {
 	const siteClass = "ssh.authkeys"
 	if info.Size() > m.opts.MaxFileSize {
-		emit(m.envelopeRecord(logical, info, []core.RecordError{
+		emit(m.envelopeRecord("ssh.authkeys", logical, info, []core.RecordError{
 			{Field: "content_sha256", Code: "SIZE_LIMIT"},
 		}))
 		return
 	}
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
-		emit(m.envelopeRecord(logical, info, []core.RecordError{
+		emit(m.envelopeRecord("ssh.authkeys", logical, info, []core.RecordError{
 			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
 		}))
 		return
@@ -326,18 +387,31 @@ func (m *Module) processAuthkeysFile(ctx context.Context, logical, real string, 
 		return
 	}
 
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
+	var bad []string
+	sc := core.NewLineScanner(raw)
+	for n := 1; sc.Scan(); n++ {
 		if ctx.Err() != nil {
 			return
 		}
 		rawLine := sc.Text()
 		pk, ok := parseAuthKeyLine(rawLine)
 		if !ok {
+			if strings.TrimSpace(rawLine) != "" && !isLeadingComment(rawLine) {
+				bad = append(bad, strconv.Itoa(n))
+			}
 			continue
 		}
 		emit(m.recordFromAuthKey(logical, info, siteClass, pk))
+	}
+	if len(bad) > 0 {
+		total := len(bad)
+		if total > 10 {
+			bad = append(bad[:10], "...")
+		}
+		emit(m.envelopeRecord(siteClass, logical, info, []core.RecordError{{
+			Field: "content_sha256", Code: "PARSE_ERROR",
+			Msg: fmt.Sprintf("%d unparsable line(s): %s", total, strings.Join(bad, ", ")),
+		}}))
 	}
 }
 
@@ -369,6 +443,7 @@ func (m *Module) recordFromAuthKey(logical string, info os.FileInfo, siteClass s
 	// path. See lab-realistic v0.2.0 report Q6/Q11.
 	if pk.command != "" {
 		rec.ExecTarget = firstCommandToken(pk.command)
+		rec.FullExecLine = pk.command
 	}
 	core.FillFileMeta(&rec, info)
 
@@ -411,20 +486,23 @@ func firstCommandToken(cmd string) string {
 		return cmd[1 : 1+end]
 	}
 	if idx := strings.IndexAny(cmd, " \t"); idx >= 0 {
-		return cmd[:idx]
+		cmd = cmd[:idx]
 	}
-	return cmd
+	return strings.TrimRight(cmd, ";&|")
 }
 
 // envelopeRecord builds a record that represents the file itself
 // rather than a parsed line. info may be nil when even Lstat failed.
-func (m *Module) envelopeRecord(logical string, info os.FileInfo, errs []core.RecordError) core.Record {
+func (m *Module) envelopeRecord(siteClass, logical string, info os.FileInfo, errs []core.RecordError) core.Record {
 	rec := core.Record{
 		Module:    m.Name(),
-		SiteClass: "ssh.authkeys",
+		SiteClass: siteClass,
 		MITRE:     []string{mitreSSHAuthKeys},
 		Locus:     logical,
 		Errors:    errs,
+	}
+	if siteClass == "ssh.sshrc" {
+		rec.MITRE = []string{mitreSSHRC}
 	}
 	if info != nil {
 		core.FillFileMeta(&rec, info)
@@ -507,24 +585,19 @@ func isSystemPath(p string) bool {
 	return false
 }
 
-// skipDirEntry skips dotfiles, editor backups and packaging detritus.
-func skipDirEntry(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
+func snippet(s string) string {
+	const max = 256
+	if len(s) <= max {
+		return s
 	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
+	return s[:max]
 }
 
 // errnoCode maps an os error to a short code for Record.Errors.
 func errnoCode(err error) string {
+	if errors.Is(err, core.ErrFileTooLarge) {
+		return "SIZE_LIMIT"
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return "ENOENT"
 	}

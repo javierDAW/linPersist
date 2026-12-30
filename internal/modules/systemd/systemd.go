@@ -44,6 +44,11 @@ var systemLoci = []string{
 	"/usr/lib/systemd/system",
 	"/lib/systemd/system",
 	"/run/systemd/system",
+	"/usr/local/lib/systemd/system",
+	// `systemctl set-property` and systemd-run write here.
+	"/etc/systemd/system.control",
+	"/run/systemd/system.control",
+	"/run/systemd/transient",
 }
 
 // userModeLoci is the fixed set of user-mode system-installed
@@ -52,6 +57,15 @@ var systemLoci = []string{
 var userModeLoci = []string{
 	"/etc/systemd/user",
 	"/usr/lib/systemd/user",
+	"/run/systemd/user",
+	"/usr/local/lib/systemd/user",
+}
+
+// homeUnitDirs are the per-user unit directories, relative to a home.
+var homeUnitDirs = []string{
+	".config/systemd/user",
+	".config/systemd/user.control",
+	".local/share/systemd/user",
 }
 
 // systemdDefaultPath is the documented systemd.exec(5) default PATH
@@ -95,6 +109,10 @@ type Module struct {
 	// classify symlink targets as internal vs external. Computed
 	// once at module construction; immutable after that.
 	walkedLoci []string
+	// collected is the set of logical unit directories the current Collect
+	// walks; a symlink whose target is a unit file directly inside one of
+	// them needs no record of its own. Written once, before any walk.
+	collected map[string]bool
 }
 
 // New constructs a systemd Module. opts is captured by value; later
@@ -135,37 +153,35 @@ func (m *Module) SiteClasses() []string {
 	return []string{"systemd.unit", "systemd.timer", "systemd.generator"}
 }
 
-// Collect walks every system-mode and user-mode locus and emits one
-// Record per unit/timer/drop-in file encountered. Symlinks resolving
-// inside walked loci are skipped to avoid double-counting; symlinks
-// resolving outside become first-class records with the
-// systemd_external_unit_symlink signal.
+// Collect walks every unit and generator locus and emits Records via emit.
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
 
-	// System-mode loci.
-	for _, dir := range systemLoci {
+	userDirs := append([]string(nil), userModeLoci...)
+	for _, h := range append([]string{"/root"}, core.HomeDirs(m.resolve)...) {
+		for _, d := range homeUnitDirs {
+			userDirs = append(userDirs, filepath.Join(h, d))
+		}
+	}
+	m.collected = map[string]bool{}
+	for _, d := range systemLoci {
+		m.collected[d] = true
+	}
+	for _, d := range userDirs {
+		m.collected[d] = true
+	}
+
+	for _, dir := range core.DistinctDirs(m.resolve, systemLoci) {
 		if err := m.walkLocus(ctx, dir, false, emit); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	// User-mode static loci.
-	for _, dir := range userModeLoci {
+	for _, dir := range core.DistinctDirs(m.resolve, userDirs) {
 		if err := m.walkLocus(ctx, dir, true, emit); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	// Per-user loci: /root/.config/systemd/user/.
-	if err := m.walkLocus(ctx, "/root/.config/systemd/user", true, emit); err != nil {
-		errs = append(errs, err)
-	}
-	// Per-user loci: /home/<user>/.config/systemd/user/.
-	if err := m.collectHomeUserUnits(ctx, emit); err != nil {
-		errs = append(errs, err)
-	}
-	// Generator dirs: executables (not unit files) that run as root at
-	// early boot. A separate walk because they carry no unit extension.
-	for _, dir := range generatorLoci {
+	for _, dir := range core.DistinctDirs(m.resolve, generatorLoci) {
 		if err := m.collectGenerators(ctx, dir, emit); err != nil {
 			errs = append(errs, err)
 		}
@@ -180,6 +196,21 @@ var generatorLoci = []string{
 	"/etc/systemd/system-generators",
 	"/usr/lib/systemd/system-generators",
 	"/run/systemd/system-generators",
+	"/usr/local/lib/systemd/system-generators",
+	// Same primitive, run by each user manager.
+	"/etc/systemd/user-generators",
+	"/usr/lib/systemd/user-generators",
+	"/run/systemd/user-generators",
+	"/usr/local/lib/systemd/user-generators",
+	// Environment generators: executed too, before the unit generators.
+	"/etc/systemd/system-environment-generators",
+	"/usr/lib/systemd/system-environment-generators",
+	"/run/systemd/system-environment-generators",
+	"/usr/local/lib/systemd/system-environment-generators",
+	"/etc/systemd/user-environment-generators",
+	"/usr/lib/systemd/user-environment-generators",
+	"/run/systemd/user-environment-generators",
+	"/usr/local/lib/systemd/user-environment-generators",
 }
 
 // collectGenerators emits one record per regular file in a generator dir.
@@ -207,7 +238,7 @@ func (m *Module) collectGenerators(ctx context.Context, logicalDir string, emit 
 			continue
 		}
 		logical := filepath.Join(logicalDir, e.Name())
-		info, err := os.Lstat(filepath.Join(realDir, e.Name()))
+		info, err := core.StatLocus(filepath.Join(realDir, e.Name()))
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
@@ -239,33 +270,6 @@ func (m *Module) resolve(logical string) string {
 	return filepath.Join(m.opts.Root, logical)
 }
 
-// collectHomeUserUnits walks /home/<user>/.config/systemd/user/ for
-// every direct subdirectory of /home.
-func (m *Module) collectHomeUserUnits(ctx context.Context, emit func(core.Record)) error {
-	realHome := m.resolve("/home")
-	entries, err := os.ReadDir(realHome)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("readdir /home: %w", err)
-	}
-	var errs []error
-	for _, e := range entries {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !e.IsDir() {
-			continue
-		}
-		logical := filepath.Join("/home", e.Name(), ".config", "systemd", "user")
-		if err := m.walkLocus(ctx, logical, true, emit); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
 // walkLocus recursively walks one locus directory, emitting records
 // for matching unit files and recursing into known sub-directories
 // (*.d for drop-ins, *.wants / *.requires for external symlinks).
@@ -295,8 +299,15 @@ func (m *Module) walkLocus(ctx context.Context, logicalDir string, userMode bool
 		if err != nil {
 			continue
 		}
+		isDir := info.IsDir()
+		if info.Mode()&os.ModeSymlink != 0 {
+			// systemd follows a symlinked foo.service.d or foo.wants.
+			if ti, err := os.Stat(real); err == nil {
+				isDir = ti.IsDir()
+			}
+		}
 		switch {
-		case info.IsDir():
+		case isDir:
 			// Sub-directory: drop-in dir (*.d), wants/requires, or
 			// some other systemd convention. Recurse for the
 			// recognized cases.
@@ -349,7 +360,7 @@ func (m *Module) walkDropinDir(ctx context.Context, logicalDir, siteClass string
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -414,7 +425,7 @@ func (m *Module) processSymlink(ctx context.Context, logical, real string, info 
 	if !filepath.IsAbs(absTarget) {
 		absTarget = filepath.Clean(filepath.Join(filepath.Dir(logical), absTarget))
 	}
-	if m.targetInsideWalkedLoci(absTarget) {
+	if m.targetIsCollected(absTarget) {
 		// internal — skip; the target's own walk pass emits it.
 		return
 	}
@@ -590,6 +601,9 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, siteClass string,
 	}
 	if m.auxExecUnmanaged(sections) {
 		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdAuxExecUnmanaged)
+	}
+	if m.envInjection(sections) {
+		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdEnvInjection)
 	}
 	if hasExec && multi {
 		rec.Signals = appendUnique(rec.Signals, core.SignalSystemdMultiExecStart)
@@ -883,36 +897,73 @@ func (m *Module) auxExecUnmanaged(sections []Section) bool {
 		}
 		return false
 	}
+	// Only the first ExecStart= becomes exec_target, so later ones (oneshot
+	// units run them all) are judged here.
+	execStarts := 0
 	for _, s := range sections {
 		for _, e := range s.Entries {
-			if !isAux(e.Key) {
+			if strings.EqualFold(e.Key, "ExecStart") {
+				if strings.TrimSpace(e.Value) == "" {
+					execStarts = 0
+					continue
+				}
+				if execStarts++; execStarts == 1 {
+					continue
+				}
+			} else if !isAux(e.Key) {
 				continue
 			}
-			fields := strings.Fields(stripExecPrefixes(e.Value))
+			fields := core.SplitCommand(stripExecPrefixes(e.Value))
 			if len(fields) == 0 {
 				continue
 			}
-			tok := fields[0]
-			if !strings.HasPrefix(tok, "/") {
-				continue // bare/relative aux command: not resolved here
+			if m.unmanagedPath(fields[0]) {
+				return true
 			}
-			for _, d := range core.TmpDirs {
-				if strings.HasPrefix(tok, d) {
-					return true
-				}
-			}
-			// Require the target to EXIST and be package-unowned: a parked
-			// payload, NOT a vendor unit's reference to an optional/absent
-			// binary. The latter (emergency.service, rescue.service, etc.)
-			// floods on minimal/container bases where the optional binary
-			// is simply not installed -- the lab caught exactly that. A
-			// missing target is therefore skipped (its anomaly, if any, is
-			// the main ExecStart's exec_target_orphan, not an aux hook).
-			if _, err := os.Stat(m.resolve(tok)); err != nil {
+		}
+	}
+	return false
+}
+
+// unmanagedPath reports whether abs is a temp-class path, or exists without
+// a package owning it. Bare and relative names are not resolved, and a
+// missing file is not reported: vendor units reference optional helpers.
+func (m *Module) unmanagedPath(abs string) bool {
+	if !strings.HasPrefix(abs, "/") {
+		return false
+	}
+	if core.UnderTmp(abs) {
+		return true
+	}
+	if _, err := os.Stat(m.resolve(abs)); err != nil {
+		return false
+	}
+	_, st := m.opts.Provenance.LookupPath(abs)
+	return st == core.PkgStatusOrphan
+}
+
+// loaderEnv are the variables that make a process load a file of the
+// caller's choice before its own code runs.
+var loaderEnv = map[string]bool{"LD_PRELOAD": true, "LD_AUDIT": true, "BASH_ENV": true, "ENV": true}
+
+// envInjection reports an Environment= assignment of a loader variable to an
+// unmanaged file. Packaged preloads (jemalloc for databases) stay silent.
+func (m *Module) envInjection(sections []Section) bool {
+	for _, s := range sections {
+		for _, e := range s.Entries {
+			if !strings.EqualFold(e.Key, "Environment") {
 				continue
 			}
-			if _, st := m.opts.Provenance.LookupPath(tok); st == core.PkgStatusOrphan {
-				return true // present but package-unowned -> parked payload
+			for _, tok := range core.SplitCommand(e.Value) {
+				k, v, ok := strings.Cut(tok, "=")
+				if !ok || !loaderEnv[k] {
+					continue
+				}
+				for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == ':' || r == ' ' }) {
+					if m.unmanagedPath(p) {
+						return true
+					}
+				}
 			}
 		}
 	}
@@ -929,7 +980,7 @@ func gettyAutologin(sections []Section) bool {
 			if !strings.HasPrefix(strings.ToLower(e.Key), "exec") {
 				continue
 			}
-			fields := strings.Fields(stripExecPrefixes(e.Value))
+			fields := core.SplitCommand(stripExecPrefixes(e.Value))
 			if len(fields) == 0 {
 				continue
 			}
@@ -970,7 +1021,7 @@ func (m *Module) firstExecStartFields(sections []Section) []string {
 	if len(survivors) == 0 {
 		return nil
 	}
-	return strings.Fields(stripExecPrefixes(survivors[0]))
+	return core.SplitCommand(stripExecPrefixes(survivors[0]))
 }
 
 func (m *Module) resolveExecTarget(sections []Section) (path string, multi, hasExec, resolved bool) {
@@ -992,7 +1043,7 @@ func (m *Module) resolveExecTarget(sections []Section) (path string, multi, hasE
 	}
 	multi = len(survivors) > 1
 	first := stripExecPrefixes(survivors[0])
-	fields := strings.Fields(first)
+	fields := core.SplitCommand(first)
 	if len(fields) == 0 {
 		return "", multi, hasExec, false
 	}
@@ -1032,6 +1083,18 @@ func (m *Module) hasExternalAlias(sections []Section) bool {
 	return false
 }
 
+// targetIsCollected reports whether the walk emits a record for abs on its
+// own: a file with a unit extension directly inside a collected directory.
+// Being merely somewhere under a locus is not enough, or
+// "x.service -> /etc/systemd/system/.cache" would run without leaving a
+// trace.
+func (m *Module) targetIsCollected(abs string) bool {
+	if _, _, ok := classifyExtension(filepath.Base(abs)); !ok {
+		return false
+	}
+	return m.collected[filepath.Dir(filepath.Clean(abs))]
+}
+
 // targetInsideWalkedLoci returns true if abs is inside one of the
 // known systemd locus directories. Used to classify a symlink target
 // as internal (skip) or external (emit). The check is purely
@@ -1065,6 +1128,8 @@ func (m *Module) targetInsideWalkedLoci(abs string) bool {
 	suffix := rest[slash:]
 	switch {
 	case suffix == "/.config/systemd/user":
+		return true
+	case strings.HasPrefix(suffix, "/.local/share/systemd/user/"):
 		return true
 	case strings.HasPrefix(suffix, "/.config/systemd/user/"):
 		return true
@@ -1112,6 +1177,9 @@ func siteClassForDropinDir(name string) (string, bool) {
 		return "", false
 	}
 	parent := strings.TrimSuffix(name, ".d")
+	if !strings.Contains(parent, ".") {
+		parent = "." + parent // type-level drop-in: service.d applies to ALL services
+	}
 	sc, _, ok := classifyExtension(parent)
 	return sc, ok
 }
@@ -1137,7 +1205,7 @@ func stripExecPrefixes(v string) string {
 	v = strings.TrimLeft(v, " \t")
 	for len(v) > 0 {
 		c := v[0]
-		if c == '@' || c == '-' || c == ':' || c == '!' || c == '+' {
+		if c == '@' || c == '-' || c == ':' || c == '!' || c == '+' || c == '|' {
 			v = v[1:]
 			continue
 		}

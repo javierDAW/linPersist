@@ -7,16 +7,45 @@ import (
 	"strings"
 )
 
-// Mount-shadow detection closes part of the runtime-view-vs-disk-walk gap
-// the duel-3 bind-mount implant exposed (and that scope.md §8 disclaims as
-// an EDR concern). It does NOT read the mounted bytes — it records the
-// DESYNC: a persistence file a module collected is, at runtime, a
-// SINGLE-FILE bind/overlay mount target, so the on-disk inode the agent
-// hashed is masked by a different file the kernel actually serves. The
-// signal is advisory (LFA / triage enrichment), never a Q7 verdict on its
-// own — legitimate single-file binds exist (some container/snap setups),
-// and the durable discriminator stays LFA + the integrity oracle on the
-// underlying inode.
+// Mount-shadow detection closes part of the gap between what a disk walk
+// sees and what lies on disk. The agent reads through mounts, like any
+// other process: when a persistence file is the target of a single-file bind
+// or overlay mount, the bytes it hashes are the mounted ones and the file
+// underneath stays hidden. The signal records that. It is advisory (triage
+// enrichment), never a Q7 verdict on its own: some container and snap setups
+// bind single files legitimately. Mounts over whole persistence directories
+// are the job of the mounts module.
+
+// Mount is one mountinfo entry.
+type Mount struct {
+	Root   string // path within the filesystem that is mounted here
+	Point  string
+	FSType string
+	Source string
+}
+
+// ParseMountInfo parses /proc/<pid>/mountinfo (proc(5)). Malformed lines
+// are skipped.
+func ParseMountInfo(r io.Reader) ([]Mount, error) {
+	var out []Mount
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 5 || !strings.HasPrefix(f[4], "/") {
+			continue
+		}
+		m := Mount{Root: unescapeMountField(f[3]), Point: unescapeMountField(f[4])}
+		for i := 5; i+2 < len(f); i++ { // optional fields end at "-"
+			if f[i] == "-" {
+				m.FSType, m.Source = f[i+1], unescapeMountField(f[i+2])
+				break
+			}
+		}
+		out = append(out, m)
+	}
+	return out, sc.Err()
+}
 
 // BuildMountShadowSet reads /proc/self/mountinfo and returns the set of
 // mount-point paths whose mount point is a REGULAR FILE — i.e. a
@@ -37,25 +66,14 @@ func BuildMountShadowSet() map[string]struct{} {
 	})
 }
 
-// parseMountShadowSet is the testable core: it parses mountinfo lines and
-// keeps a mount point when isRegularFile reports the mount point is a file.
-// mountinfo field layout (proc(5)): index 4 is the mount point, octal-
-// escaped (\040 space, \011 tab, \012 newline, \134 backslash).
+// parseMountShadowSet is the testable core: it keeps the mount points that
+// isRegularFile reports to be files.
 func parseMountShadowSet(r io.Reader, isRegularFile func(string) bool) map[string]struct{} {
 	out := map[string]struct{}{}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 5 {
-			continue
-		}
-		mp := unescapeMountField(fields[4])
-		if !strings.HasPrefix(mp, "/") {
-			continue
-		}
-		if isRegularFile(mp) {
-			out[mp] = struct{}{}
+	mounts, _ := ParseMountInfo(r) // partial data still helps an advisory signal
+	for _, m := range mounts {
+		if isRegularFile(m.Point) {
+			out[m.Point] = struct{}{}
 		}
 	}
 	return out

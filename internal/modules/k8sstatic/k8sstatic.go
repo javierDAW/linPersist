@@ -71,6 +71,8 @@ const (
 // extend via Options.Roots in non-default deployments.
 var manifestDirs = []string{
 	"/etc/kubernetes/manifests",
+	"/var/lib/rancher/k3s/agent/pod-manifests",
+	"/var/lib/rancher/rke2/agent/pod-manifests",
 }
 
 // DefaultMaxFileSize bounds one Pod manifest. Real manifests are
@@ -132,7 +134,7 @@ func (m *Module) SiteClasses() []string { return []string{siteClassStaticPod} }
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	roots := m.opts.Roots
 	if roots == nil {
-		roots = manifestDirs
+		roots = append(append([]string(nil), manifestDirs...), m.configuredDir()...)
 	}
 	var errs []error
 	for _, d := range roots {
@@ -141,6 +143,28 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// configuredDir returns the staticPodPath of the kubelet's config file when it
+// differs from the defaults.
+func (m *Module) configuredDir() []string {
+	raw, err := core.ReadFileCapped(m.resolve("/var/lib/kubelet/config.yaml"), m.opts.MaxFileSize)
+	if err != nil {
+		return nil
+	}
+	var cfg struct {
+		StaticPodPath string `yaml:"staticPodPath"`
+	}
+	if yaml.Unmarshal(raw, &cfg) != nil || !filepath.IsAbs(cfg.StaticPodPath) {
+		return nil
+	}
+	dir := filepath.Clean(cfg.StaticPodPath)
+	for _, d := range manifestDirs {
+		if d == dir {
+			return nil
+		}
+	}
+	return []string{dir}
 }
 
 func (m *Module) resolve(logical string) string {
@@ -171,15 +195,14 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if skipName(name) {
-			continue
-		}
-		if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
+		// The kubelet loads every file that does not start with a dot,
+		// whatever its extension: a "backup.yaml.bak" runs as a pod.
+		if strings.HasPrefix(name, ".") {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -194,6 +217,13 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 // minimalPod is the slice of the Pod spec the agent actually
 // reads. Everything else in the YAML is ignored — we are interested
 // in surfacing the persistence target, not validating the spec.
+type container struct {
+	Name    string   `yaml:"name"`
+	Image   string   `yaml:"image"`
+	Command []string `yaml:"command"`
+	Args    []string `yaml:"args"`
+}
+
 type minimalPod struct {
 	Kind     string `yaml:"kind"`
 	Metadata struct {
@@ -201,11 +231,8 @@ type minimalPod struct {
 		Namespace string `yaml:"namespace"`
 	} `yaml:"metadata"`
 	Spec struct {
-		Containers []struct {
-			Name    string   `yaml:"name"`
-			Image   string   `yaml:"image"`
-			Command []string `yaml:"command"`
-		} `yaml:"containers"`
+		Containers     []container `yaml:"containers"`
+		InitContainers []container `yaml:"initContainers"`
 	} `yaml:"spec"`
 }
 
@@ -255,19 +282,24 @@ func (m *Module) processFile(logical, real string, info os.FileInfo, emit func(c
 	// are rare in attacker workflows (kube-apiserver, etcd, scheduler
 	// are single-container; an attacker dropping a static pod almost
 	// always uses one container for the payload).
-	if len(pod.Spec.Containers) > 0 {
-		c := pod.Spec.Containers[0]
-		if c.Image != "" {
+	all := append(append([]container(nil), pod.Spec.Containers...), pod.Spec.InitContainers...)
+	var cmds []string
+	for _, c := range all {
+		if rec.ExecTarget == "" {
 			rec.ExecTarget = c.Image
-			if c.Image != "" && !strings.Contains(c.Image, "/") {
-				// Bare image name (no registry, no project) is rare
-				// in legitimate static pods (those use full refs like
-				// registry.k8s.io/kube-apiserver:v1.30.1); flag it as
-				// unqualified so the operator notices.
-				signals = append(signals, core.SignalUnqualifiedExecTarget)
+		}
+		if c.Image != "" && !strings.Contains(c.Image, "/") {
+			signals = append(signals, core.SignalUnqualifiedExecTarget)
+		}
+		argv := append(append([]string(nil), c.Command...), c.Args...)
+		for i, a := range argv {
+			if strings.ContainsAny(a, " \t\n|;&") {
+				argv[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 			}
 		}
+		cmds = append(cmds, strings.Join(argv, " "))
 	}
+	signals = append(signals, core.ScanBehavioral(strings.Join(cmds, "\n"))...)
 	rec.Signals = core.DedupSignals(signals)
 	core.AnnotateExecTargetProvenance(&rec, m.opts.Provenance, rec.ExecTarget)
 	core.AnnotateLiveProcess(&rec, m.opts.LiveProcessSet, rec.ExecTarget)
@@ -338,21 +370,6 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 		}
 	}
 	return out
-}
-
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func snippet(s string) string {

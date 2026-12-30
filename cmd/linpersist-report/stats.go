@@ -41,6 +41,7 @@ type Report struct {
 	Q9ExecInTmp           []ExecInTmpRow
 	Q10HostCoverage       []HostCoverageRow
 	Q11OrphanOutsideTmp   []OrphanOutsideTmpRow
+	Q11Omitted            int // rows dropped by the q11MaxRows cap
 	Q12BasenameClustering []BasenameClusterRow
 
 	// Peer-group (Q3) context surfaced in the report so an empty Q3 reads
@@ -75,6 +76,10 @@ type Overview struct {
 	// string for records whose matched detections declared no
 	// severity. Populated after Q7 is computed (see build()).
 	SeverityCounts map[string]int
+	// CollectionFailures lists the modules that did not finish on a host
+	// (the agent's site_class agent.collection records). What those modules
+	// would have found is missing from every table below.
+	CollectionFailures []CollectionFailure
 	// OrphanTmpCount is the Q4 fingerprint count (records with both
 	// exec_target_orphan and interpreter_in_tmp) — folded out of its own tab
 	// into Q7, kept here as an Overview badge.
@@ -94,6 +99,59 @@ type Overview struct {
 	// host). Empty unless a roster was supplied. The most dangerous fleet
 	// failure mode: the fleet looks clean because part of it never reported.
 	AbsentHosts []string
+}
+
+// CollectionFailure is one module that failed on one host.
+type CollectionFailure struct {
+	Host, Module, Code, Msg string
+}
+
+// splitCollection separates the agent's own failure records from the
+// persistence records, so they count as neither evidence nor coverage.
+func splitCollection(records []core.Record) ([]core.Record, []CollectionFailure) {
+	var fails []CollectionFailure
+	kept := make([]core.Record, 0, len(records))
+	for _, r := range records {
+		if r.SiteClass != core.ModuleErrorSiteClass {
+			kept = append(kept, r)
+			continue
+		}
+		cf := CollectionFailure{Host: hostKey(r), Module: r.Module}
+		if len(r.Errors) > 0 {
+			cf.Code, cf.Msg = r.Errors[0].Code, r.Errors[0].Msg
+		}
+		fails = append(fails, cf)
+	}
+	sort.SliceStable(fails, func(i, j int) bool {
+		if fails[i].Host != fails[j].Host {
+			return fails[i].Host < fails[j].Host
+		}
+		return fails[i].Module < fails[j].Module
+	})
+	return kept, fails
+}
+
+// disambiguateHosts makes hostKey unique per machine. Cloned images often
+// share a hostname ("localhost"); merged into one host, their records would
+// hide both the rarity and the location of an implant. It rewrites the
+// hostname of such hosts to "name [host_id prefix]" in place.
+func disambiguateHosts(records []core.Record) {
+	ids := map[string]map[string]struct{}{}
+	for _, r := range records {
+		if r.HostMeta.Hostname == "" || r.HostID == "" {
+			continue
+		}
+		if ids[r.HostMeta.Hostname] == nil {
+			ids[r.HostMeta.Hostname] = map[string]struct{}{}
+		}
+		ids[r.HostMeta.Hostname][r.HostID] = struct{}{}
+	}
+	for i := range records {
+		r := &records[i]
+		if len(ids[r.HostMeta.Hostname]) > 1 && r.HostID != "" {
+			r.HostMeta.Hostname += " [" + shortHash(r.HostID) + "]"
+		}
+	}
 }
 
 // DegradedHost names a host with no package-manager provenance.
@@ -388,7 +446,9 @@ func build(records []core.Record, sources []string, skipped int, agentVersion st
 		Sources:      sources,
 		SkippedLines: skipped,
 	}
+	records, failures := splitCollection(records)
 	r.Overview = computeOverview(records)
+	r.Overview.CollectionFailures = failures
 	r.Q1Singletons = computeQ1(records)
 	r.Q2LocusSingletons = computeQ2(records)
 	r.Q3PeerGroupSingletons = computeQ3(records, peerFloor)
@@ -400,6 +460,9 @@ func build(records []core.Record, sources []string, skipped int, agentVersion st
 	r.Q9ExecInTmp = computeQ9(records)
 	r.Q10HostCoverage = computeQ10(records)
 	r.Q11OrphanOutsideTmp = computeQ11(records)
+	if n := len(r.Q11OrphanOutsideTmp); n > q11MaxRows {
+		r.Q11OrphanOutsideTmp, r.Q11Omitted = r.Q11OrphanOutsideTmp[:q11MaxRows], n-q11MaxRows
+	}
 	r.Q12BasenameClustering = computeQ12(records)
 	r.HistogramBuckets = computeHistogram(records)
 	// Severity counts derived from Q7 rows. Lives on Overview rather
@@ -616,14 +679,19 @@ type q1Agg struct {
 // single host and on a freshly-imaged one alike. recent_{mtime,ctime} are
 // NOT here — see q1Recency.
 var q1StrongTells = map[string]struct{}{
-	core.SignalWorldWritable:       {},
-	core.SignalNonPackagePath:      {},
-	core.SignalPackageFileTampered: {},
-	core.SignalExecTargetOrphan:    {},
-	core.SignalInterpreterInTmp:    {},
-	core.SignalImmutableFlag:       {},
-	core.SignalAppendOnlyFlag:      {},
-	core.SignalMountShadowsPath:    {},
+	core.SignalWorldWritable:         {},
+	core.SignalNonPackagePath:        {},
+	core.SignalPackageFileTampered:   {},
+	core.SignalExecTargetOrphan:      {},
+	core.SignalInterpreterInTmp:      {},
+	core.SignalImmutableFlag:         {},
+	core.SignalAppendOnlyFlag:        {},
+	core.SignalMountShadowsPath:      {},
+	core.SignalPersistenceDirMounted: {},
+	core.SignalProcPidMounted:        {},
+	core.SignalOversizedUnparsed:     {},
+	core.SignalSSHKeyServiceAccount:  {},
+	core.SignalSSHKeyRelocated:       {},
 	// Tier-B behavioral grammars (ADR-0017): a persistence command that
 	// pipes a fetch/decode into a shell, or wires a socket to a shell, is
 	// rung-1 Actionable even on owned paths with no Tier-A tell.
@@ -669,8 +737,13 @@ func computeQ1(records []core.Record) []SingletonRow {
 		a.hosts[hk] = struct{}{}
 		if a.sampleHost == "" {
 			a.sampleHost = hk
-			a.coIndicators = countSignals(r.Signals, q1StrongTells)
-			a.recency = countSignals(r.Signals, q1Recency)
+		}
+		// The same line may sit in several files of the host. Rank the row by
+		// its most suspicious record, and show that one.
+		co, rec := countSignals(r.Signals, q1StrongTells), countSignals(r.Signals, q1Recency)
+		if co > a.coIndicators || co == a.coIndicators && rec > a.recency {
+			a.coIndicators, a.recency = co, rec
+			a.sampleHost, a.sampleLocus, a.sampleSnippet = hk, r.Locus, r.ContentSnippet
 		}
 	}
 	var out []SingletonRow
@@ -707,7 +780,13 @@ func computeQ1(records []core.Record) []SingletonRow {
 		if out[i].SiteClass != out[j].SiteClass {
 			return out[i].SiteClass < out[j].SiteClass
 		}
-		return out[i].SampleHost < out[j].SampleHost
+		if out[i].SampleHost != out[j].SampleHost {
+			return out[i].SampleHost < out[j].SampleHost
+		}
+		if out[i].SampleLocus != out[j].SampleLocus {
+			return out[i].SampleLocus < out[j].SampleLocus
+		}
+		return out[i].ContentNorm < out[j].ContentNorm
 	})
 	return out
 }
@@ -757,7 +836,13 @@ func computeQ2(records []core.Record) []LocusSingletonRow {
 		if out[i].Module != out[j].Module {
 			return out[i].Module < out[j].Module
 		}
-		return out[i].Locus < out[j].Locus
+		if out[i].Locus != out[j].Locus {
+			return out[i].Locus < out[j].Locus
+		}
+		if out[i].SiteClass != out[j].SiteClass {
+			return out[i].SiteClass < out[j].SiteClass
+		}
+		return out[i].ContentNorm < out[j].ContentNorm
 	})
 	return out
 }
@@ -850,7 +935,13 @@ func computeQ3(records []core.Record, peerFloor int) []PeerGroupRow {
 		if out[i].TagKey != out[j].TagKey {
 			return out[i].TagKey < out[j].TagKey
 		}
-		return out[i].Module < out[j].Module
+		if out[i].Module != out[j].Module {
+			return out[i].Module < out[j].Module
+		}
+		if out[i].SiteClass != out[j].SiteClass {
+			return out[i].SiteClass < out[j].SiteClass
+		}
+		return out[i].ContentNorm < out[j].ContentNorm
 	})
 	return out
 }
@@ -873,7 +964,7 @@ func computeQ4(records []core.Record) []ImplantRow {
 			Snippet:    snippetTrim(r.ContentSnippet, 120),
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
+	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Host != out[j].Host {
 			return out[i].Host < out[j].Host
 		}
@@ -1003,12 +1094,12 @@ func computeQ6(records []core.Record) []ExecTargetRow {
 	}
 	// Upper bound philosophy: on a large fleet, skip baseline
 	// binaries (anything present on >= 10% of hosts) so the worm
-	// pattern stands out. On a small fleet (< 20 hosts), 10% would
-	// be 0-1 hosts, which would filter out all results. Disable
-	// the upper bound in that regime and let the analyst eyeball.
+	// pattern stands out. A row needs at least 2 hosts, so below 30 hosts
+	// the bound (0-2) would filter out every result. Disable it in that
+	// regime and let the analyst eyeball.
 	fleetSize := len(totalHosts)
 	upper := fleetSize / 10
-	useUpper := upper >= 2
+	useUpper := upper > 2
 	var out []ExecTargetRow
 	for sha, a := range agg {
 		if len(a.hosts) < 2 {
@@ -1033,7 +1124,10 @@ func computeQ6(records []core.Record) []ExecTargetRow {
 		if out[i].Hosts != out[j].Hosts {
 			return out[i].Hosts > out[j].Hosts
 		}
-		return out[i].Modules > out[j].Modules
+		if out[i].Modules != out[j].Modules {
+			return out[i].Modules > out[j].Modules
+		}
+		return out[i].ExecTargetSHA256 < out[j].ExecTargetSHA256
 	})
 	return out
 }
@@ -1129,6 +1223,23 @@ var rollCallSignals = []string{
 	core.SignalUdevRunDirective,
 	core.SignalSystemdExternalUnitSymlink,
 	core.SignalSysvExternalInitSymlink,
+	core.SignalNonPackagePath,
+	core.SignalPackageFileTampered,
+	core.SignalFetchPipedToInterpreter,
+	core.SignalReverseShellSocketIdiom,
+	core.SignalInterpreterRunsOrphanScript,
+	core.SignalSudoersAuthenticateDisabled,
+	core.SignalSystemdEnvInjection,
+	core.SignalTmpfilesWritesPersistence,
+	core.SignalSysusersUIDZero,
+	core.SignalPasswdNoPassword,
+	core.SignalSuidBitSet,
+	core.SignalFileCapPrivileged,
+	core.SignalPersistenceDirMounted,
+	core.SignalProcPidMounted,
+	core.SignalOversizedUnparsed,
+	core.SignalSSHKeyServiceAccount,
+	core.SignalSSHKeyRelocated,
 }
 
 // rollCallMatches reports whether r matches any detection in the
@@ -1169,7 +1280,7 @@ func computeQ7(records []core.Record) []RollCallRow {
 	}
 	// Severity-DESC first so criticals land at the top of the tab analysts
 	// click first; then a stable host/module/locus tiebreak.
-	sort.Slice(out, func(i, j int) bool {
+	sort.SliceStable(out, func(i, j int) bool {
 		if ri, rj := severityRank[out[i].MaxSeverity], severityRank[out[j].MaxSeverity]; ri != rj {
 			return ri > rj
 		}
@@ -1309,7 +1420,7 @@ func computeQ9(records []core.Record) []ExecInTmpRow {
 			Snippet:    snippetTrim(r.ContentSnippet, 100),
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
+	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Host != out[j].Host {
 			return out[i].Host < out[j].Host
 		}
@@ -1441,6 +1552,10 @@ func q11BaselineBasename(execTarget string) bool {
 	return ok
 }
 
+// q11MaxRows caps the rendered Q11 table. Rows are sorted rarest first, so
+// the cap drops the most widespread targets; the report says how many.
+const q11MaxRows = 200
+
 func computeQ11(records []core.Record) []OrphanOutsideTmpRow {
 	tmpPrefixes := []string{"/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/"}
 	type agg struct {
@@ -1517,9 +1632,6 @@ func computeQ11(records []core.Record) []OrphanOutsideTmpRow {
 		}
 		return out[i].ExecTarget < out[j].ExecTarget
 	})
-	if len(out) > 200 {
-		out = out[:200]
-	}
 	return out
 }
 

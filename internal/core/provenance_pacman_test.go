@@ -31,9 +31,9 @@ func TestBuildPacmanDigestsRealMtree(t *testing.T) {
 
 func TestMtreeUnescape(t *testing.T) {
 	cases := map[string]string{
-		"/usr/bin/x":          "/usr/bin/x",
-		"/usr/share/a\\040b":  "/usr/share/a b",  // \040 octal = space
-		"/x\\\\y":             "/x\\y",            // \\ = backslash
+		"/usr/bin/x":         "/usr/bin/x",
+		"/usr/share/a\\040b": "/usr/share/a b", // \040 octal = space
+		"/x\\\\y":            "/x\\y",          // \\ = backslash
 	}
 	for in, want := range cases {
 		if got := mtreeUnescape(in); got != want {

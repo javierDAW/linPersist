@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Records with `site_class: "agent.collection"` when a module panics, times
+  out or cannot read what it needs. Before, the only trace was the agent's
+  log. The report, the diff and `tools/ingest.sh` show them as warnings.
+- `locus_link_target`: where a symlinked artifact points.
+- Signals `sudoers_authenticate_disabled`, `group_disk_membership`,
+  `group_shadow_membership`, `systemd_env_injection` and
+  `tmpfiles_writes_persistence`; rules `sudoers_authentication_disabled`,
+  `systemd_unit_loader_env_injection` and `tmpfiles_replants_persistence`.
+- Wider coverage in most modules: per-user files of every home in
+  `/etc/passwd`, vendor and runtime directories, more shells, more cron
+  spools, `staticPodPath`, pacman and dnf5 hooks, cloud-init `runcmd`.
+- Module `mounts`: mounts over a persistence directory or over `/proc/<pid>`.
+- Sites `systemd.managerconf` (`DefaultEnvironment=` in `system.conf` and
+  `user.conf`) and `xinetd.d` (xinetd and inetd services).
+- Signals `oversized_unparsed`, `ssh_key_service_account` and
+  `ssh_key_relocated`, each with a rule.
+- CI builds and checks both binaries on every supported architecture.
+
+### Changed
+- An unmanaged payload behind a wrapper (`env`, `timeout`, `bash`,
+  `true && ...`) becomes the `exec_target` in every module. Before, most of
+  them recorded the packaged wrapper and raised nothing.
+- Files are read with `O_NOATIME` when permitted.
+- Peak memory is about a fifth lower.
+- GitHub Actions are pinned by commit, Go by patch version, and the DuckDB
+  download is checked against its SHA-256.
+- `payload_under_tmp_via_persistence` fires when the payload exists too; it
+  used to require an orphan target, so a live payload was missed.
+- `shell_init_remote_fetch` and `motd_remote_fetch` require the download to
+  reach an interpreter, not just the words `curl` or `wget`.
+- `sh -c "$(curl ...)"` and similar substitutions are detected.
+- `suidbits` walks `/usr/lib`, `/usr/libexec`, `/etc`, `/root` and others,
+  and stays off network, host-share and nosuid mounts.
+- `linpersist-report -diff` compares lines of the same file as a multiset
+  and gives the reason for each change.
+- Report files are created with mode 0600.
+- Fewer records per host: files reachable by two paths (merged `/usr`) are
+  reported once. The first diff against an older collection will show them
+  as removed.
+
+### Fixed
+- A trojaned package file reached through a symlinked directory was not
+  reported as tampered (`/usr/lib64/security/pam_unix.so` on Arch).
+- False alarms on clean hosts, found by running the lab catalog on seven
+  distributions: account databases reported as tampered (Arch, Alpine),
+  packaged symlinks reported as tampered (Alpine), and unmodified vendor
+  files flagged for naming a helper that is not installed.
+- `docs/scope.md` promised a `--redact-pii` option that never existed, no
+  change of `atime`, and a 30 MB memory peak. It now says what is true.
+- Oversized files were skipped in silence by `pkgrepo` and `webroot`.
+- A password hash stored directly in `/etc/passwd` or `/etc/group` reached
+  the output (ADR-0005).
+- A failed write is now exit code 1, not a silently truncated file.
+- The Go/SQL equivalence gate compared shifted query blocks and hid the
+  mismatches in an exception list. The list is gone and all 12 queries match.
+- `tools/ingest.sh` failed on default agent output (no plaintext hostname)
+  and dropped malformed lines without saying so.
+- The embedded copy of `matrix.yaml` had drifted from the root one.
+- The HTML report did not show hosts missing from the roster.
+- Release checksums and signatures were produced twice for the report tool.
+
 ### Added — red/blue duel hardening (APT-emulation findings)
 A 4-agent adversarial workflow (APT intrusion specialist vs. blue-team
 hunter, adjudicated by two software architects) drove three real-world

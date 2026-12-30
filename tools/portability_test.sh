@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # portability_test.sh -- end-to-end portability gate for linpersist.
 #
-# Builds the agent for every target architecture with CGO disabled,
+# Builds the agent and the report tool for every target architecture with CGO disabled,
 # then runs tools/verify_static.sh against each output binary. Reports
 # size and `file` summary per arch. Exits non-zero if any build or
 # any static-link check fails.
@@ -52,11 +52,12 @@ for t in "${TARGETS[@]}"; do
 
   suffix=""
   [ -n "$goarm" ] && suffix="v$goarm"
-  out="dist/linpersist-$os-$arch$suffix"
+  for bin in linpersist linpersist-report; do
+  out="dist/$bin-$os-$arch$suffix"
 
   echo "==> Building $out"
   env CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOARM="$goarm" \
-    go build $GOFLAGS -ldflags="$LDFLAGS" -o "$out" ./cmd/linpersist
+    go build $GOFLAGS -ldflags="$LDFLAGS" -o "$out" "./cmd/$bin"
   size=$(stat -c%s "$out" 2>/dev/null || stat -f%z "$out")
   echo "    size: $size bytes"
 
@@ -69,6 +70,7 @@ for t in "${TARGETS[@]}"; do
     fail=1
   fi
   echo
+  done
 done
 
 if [ $fail -ne 0 ]; then
