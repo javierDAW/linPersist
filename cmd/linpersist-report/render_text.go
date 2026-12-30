@@ -66,6 +66,17 @@ func renderText(out io.Writer, report *Report, title string, color bool) error {
 	// Roster entries that produced zero records: a crashed or never-ran
 	// agent is structurally invisible and would make the fleet read as
 	// clean. This is the most dangerous fleet failure mode, so it leads.
+	if n := len(report.Overview.CollectionFailures); n > 0 {
+		fmt.Fprintln(out, a.orange(fmt.Sprintf("⚠ %d module run(s) did not finish — their findings are missing or partial, so those hosts are NOT fully covered:", n)))
+		for i, c := range report.Overview.CollectionFailures {
+			if i >= 20 {
+				fmt.Fprintf(out, "    … and %d more\n", n-20)
+				break
+			}
+			fprintfSafe(out, "    %s  %s  %s\n", c.Host, c.Module, c.Code)
+		}
+		fmt.Fprintln(out)
+	}
 	if n := len(report.Overview.AbsentHosts); n > 0 {
 		fmt.Fprintln(out, a.orange(fmt.Sprintf("⚠ %d expected host(s) produced ZERO records — a silently-failed or never-ran agent reads as 'clean'. The fleet is NOT fully covered until these are explained (agent crash, never deployed, or upload dropped):", n)))
 		for i, h := range report.Overview.AbsentHosts {
@@ -490,6 +501,9 @@ func renderText(out io.Writer, report *Report, title string, color bool) error {
 				r.SampleLocus)
 		}
 		tw.Flush()
+		if report.Q11Omitted > 0 {
+			fmt.Fprintf(out, "  … %d more target(s), all on as many or more hosts, not shown\n", report.Q11Omitted)
+		}
 	}
 	fmt.Fprintln(out)
 

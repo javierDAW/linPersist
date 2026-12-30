@@ -183,3 +183,12 @@ de-prioritizing those hosts.
   requirements of a rung-3 history store and how its attacker-reachability
   on a compromised host is bounded; and whether auto-discovered cohorts
   (if ever added) need a higher peer-floor than operator-tagged ones.
+
+## Amendment: command substitution moves to Tier-B
+
+A fetch run through command substitution (`sh -c "$(curl ...)"`,
+`eval "$(wget -qO- ...)"`) was listed as Tier-C, without a structural tell.
+It has one: the output of the fetch is the program text of a shell. The
+behavioral grammar now recognizes it and emits
+`fetch_piped_to_interpreter`. A substitution whose output is data
+(`IP=$(curl ...)`) still does not fire.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -294,5 +295,64 @@ func TestDirectiveSignals(t *testing.T) {
 	}
 	if sigs = directiveSignals("AcceptEnv", "LANG LC_* TZ"); len(sigs) != 0 {
 		t.Fatalf("AcceptEnv benign should be silent: %v", sigs)
+	}
+}
+
+func TestDirectiveSpellings(t *testing.T) {
+	for line, want := range map[string]string{
+		"PermitRootLogin yes":               core.SignalSSHDPermitRootLoginYes,
+		"PermitRootLogin=yes":               core.SignalSSHDPermitRootLoginYes,
+		`PermitRootLogin "yes"`:             core.SignalSSHDPermitRootLoginYes,
+		"PermitRootLogin yes # temporary":   core.SignalSSHDPermitRootLoginYes,
+		"PermitRootLogin prohibit-password": "",
+		"PermitUserEnvironment LD_*":        core.SignalSSHDPermitUserEnvironment,
+		"PermitUserEnvironment no":          "",
+		"AcceptEnv LANG LC_*":               "",
+		"AcceptEnv LD_*":                    core.SignalSSHDEnvInjection,
+		"AuthorizedKeysCommand none":        "",
+	} {
+		pl := parseLine(line)
+		got := strings.Join(directiveSignals(pl.keyword, pl.value), " ")
+		if got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+	for line, want := range map[string]string{
+		`ForceCommand "/opt/a b" "x"`:                    "/opt/a b",
+		"Subsystem sftp /tmp/sftp -l INFO":               "/tmp/sftp",
+		"Subsystem sftp internal-sftp":                   "",
+		"AuthorizedPrincipalsCommand=/opt/principals %u": "/opt/principals",
+	} {
+		pl := parseLine(line)
+		if got := directiveExecTarget(pl.keyword, pl.value); got != want {
+			t.Errorf("%q: exec target %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestIncludeIsFollowed(t *testing.T) {
+	root := t.TempDir()
+	for path, body := range map[string]string{
+		"etc/ssh/sshd_config":          "Include /etc/ssh/sshd_config.d/*.conf extra/*\n",
+		"etc/ssh/sshd_config.d/a.conf": "Port 22\n",
+		"etc/ssh/extra/x":              "Include /opt/y\nInclude /etc/ssh/sshd_config\n",
+		"opt/y":                        "PermitRootLogin yes\n",
+	} {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]int{}
+	if err := New(Options{Root: root}).Collect(context.Background(), func(r core.Record) { got[r.Locus]++ }); err != nil {
+		t.Fatal(err)
+	}
+	for l, n := range map[string]int{"/etc/ssh/sshd_config": 1, "/etc/ssh/sshd_config.d/a.conf": 1, "/etc/ssh/extra/x": 2, "/opt/y": 1} {
+		if got[l] != n {
+			t.Errorf("%s: %d records, want %d (all %v)", l, got[l], n, got)
+		}
 	}
 }

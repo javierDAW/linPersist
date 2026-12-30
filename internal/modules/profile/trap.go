@@ -84,6 +84,8 @@ func parseTrapLine(line string) (string, []string, bool) {
 	}
 	rest = strings.TrimLeft(rest, " \t")
 
+	rest = strings.TrimSpace(strings.TrimPrefix(rest, "-- ")) // end of options
+
 	cmd, after, ok := extractToken(rest)
 	if !ok {
 		return "", nil, false
@@ -147,7 +149,7 @@ func signalsForTrapHit(h trapHit) []string {
 	out = append(out, core.SignalTrapCommand)
 	for _, sig := range h.signals {
 		switch strings.ToUpper(strings.TrimPrefix(sig, "SIG")) {
-		case "EXIT", "DEBUG", "RETURN", "ERR":
+		case "EXIT", "0", "DEBUG", "RETURN", "ERR":
 			out = append(out, core.SignalTrapExitHandler)
 		}
 	}

@@ -38,29 +38,30 @@ functions exist for. See `docs/normalization-rules.md` for the shared
 invariants, and the per-module `docs/modules/<name>.md` files for the
 specifics.
 
-The backend's job is to count. The five queries in
+The backend's job is to count. The twelve queries in
 `tools/stack_demo.sql` are the canonical counting strategies.
 
 ## Dataset shape
 
 Load the NDJSON into DuckDB:
 
-```sql
-CREATE TABLE r AS
-  SELECT * FROM read_ndjson_auto(
-    'collected/*.ndjson',
-    ignore_errors = true
-  );
+```sh
+./tools/ingest.sh -d fleet.duckdb collected/
 ```
 
-`read_ndjson_auto` infers the column types from the records it sees.
-Nested fields (`host_meta.os_id`, `host_meta.hostname_hash`, etc.) are
-addressable with dotted-path syntax. `signals` lands as a `VARCHAR[]`
-array; use `list_contains(signals, 'name')` to filter by membership.
+The script creates table `r` with the full column list of
+`docs/schema-v1.md`. Do not use `read_ndjson_auto` in its place: it infers
+the columns from the records it samples, so an optional field that none of
+them carries (`host_meta.hostname` is absent by default) does not exist and
+every query that names it fails.
 
-`ignore_errors = true` is recommended because some records may carry
-`errors[]` entries with partial data; DuckDB still ingests them, but
-the column count for those rows differs from the canonical shape.
+Nested fields (`host_meta.os_id`, `host_meta.hostname_hash`, etc.) are
+addressable with dotted-path syntax. `signals` is a `VARCHAR[]`; use
+`list_contains(signals, 'name')` to filter by membership.
+
+Malformed lines are skipped and counted in a warning. `agent.collection`
+records (modules that did not finish) are listed as warnings and left out of
+`r`.
 
 For a Parquet pipeline (better at fleet scale), pivot once:
 
@@ -519,15 +520,15 @@ spread.
 ## Running the queries
 
 ```sh
-# Default — runs all eleven against a directory of NDJSON:
+# Default — runs all twelve against a directory of NDJSON:
 ./tools/ingest.sh -q tools/stack_demo.sql ./fleet/
 
 # Custom set:
 ./tools/ingest.sh -q my-custom.sql ./fleet/
 
 # Or interactively in DuckDB:
+./tools/ingest.sh -q '' -d fleet.duckdb ./fleet/
 duckdb fleet.duckdb -c "
-CREATE TABLE r AS SELECT * FROM read_ndjson_auto('fleet/*.ndjson', ignore_errors=true);
 .read tools/stack_demo.sql
 "
 ```

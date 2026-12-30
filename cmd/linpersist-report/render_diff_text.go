@@ -30,6 +30,11 @@ func renderDiffText(w io.Writer, ds DiffSet, title string, useColor bool) error 
 		len(ds.HostsAppeared), len(ds.HostsDisappeared))
 	fmt.Fprintln(w)
 
+	for _, c := range ds.Incomplete {
+		fmt.Fprintf(w, "%s module %s did not finish on %s (%s): its differences below may be artifacts\n",
+			a.orange("⚠"), safeCell(c.Module), safeCell(c.Host), safeCell(c.Code))
+	}
+
 	if len(ds.HostsDisappeared) > 0 {
 		textSection(w, a, fmt.Sprintf("Hosts disappeared (%d)", len(ds.HostsDisappeared)))
 		fmt.Fprintln(w, "Hosts present in prev but absent from curr. Per-record entries")
@@ -65,6 +70,7 @@ func renderDiffText(w io.Writer, ds DiffSet, title string, useColor bool) error 
 			fmt.Fprintf(w, "  %s    %-25s %-13s %-20s %s\n",
 				a.bold("+"), safeCell(trimSample(hostKey(r), 25)),
 				safeCell(r.Module), safeCell(r.SiteClass), safeCell(r.Locus))
+			fmt.Fprintf(w, "       %s\n", safeCell(snippetTrim(r.ContentSnippet, 0)))
 		}
 		fmt.Fprintln(w)
 	}
@@ -78,6 +84,7 @@ func renderDiffText(w io.Writer, ds DiffSet, title string, useColor bool) error 
 			fmt.Fprintf(w, "  %s    %-25s %-13s %-20s %s\n",
 				a.red("-"), safeCell(trimSample(hostKey(r), 25)),
 				safeCell(r.Module), safeCell(r.SiteClass), safeCell(r.Locus))
+			fmt.Fprintf(w, "       %s\n", safeCell(snippetTrim(r.ContentSnippet, 0)))
 		}
 		fmt.Fprintln(w)
 	}
@@ -85,15 +92,19 @@ func renderDiffText(w io.Writer, ds DiffSet, title string, useColor bool) error 
 	if len(ds.Changed) > 0 {
 		textSection(w, a, fmt.Sprintf("D Changed records (%d)", len(ds.Changed)))
 		fmt.Fprintln(w, "Records with the same (host, module, site_class, locus) tuple")
-		fmt.Fprintln(w, "but different content_norm_sha256 between prev and curr.")
+		fmt.Fprintln(w, "whose content, or the state around it, differs between prev and curr.")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "  mark host                       module        site_class           locus")
 		for _, p := range ds.Changed {
 			fmt.Fprintf(w, "  %s    %-25s %-13s %-20s %s\n",
 				a.orange("D"), safeCell(trimSample(hostKey(p.Curr), 25)),
 				safeCell(p.Curr.Module), safeCell(p.Curr.SiteClass), safeCell(p.Curr.Locus))
-			fmt.Fprintf(w, "       prev hash %s\n", safeCell(shortHash(p.Prev.ContentNormSHA256)))
-			fmt.Fprintf(w, "       curr hash %s\n", safeCell(shortHash(p.Curr.ContentNormSHA256)))
+			if p.Prev.ContentNormSHA256 != p.Curr.ContentNormSHA256 {
+				fmt.Fprintf(w, "       prev  %s  %s\n", safeCell(shortHash(p.Prev.ContentNormSHA256)), safeCell(snippetTrim(p.Prev.ContentSnippet, 0)))
+				fmt.Fprintf(w, "       curr  %s  %s\n", safeCell(shortHash(p.Curr.ContentNormSHA256)), safeCell(snippetTrim(p.Curr.ContentSnippet, 0)))
+			} else {
+				fmt.Fprintf(w, "       same content; changed: %s\n", safeCell(strings.Join(p.Reasons, ", ")))
+			}
 		}
 		fmt.Fprintln(w)
 	}

@@ -14,9 +14,10 @@
 package ldso
 
 import (
-	"bufio"
 	"bytes"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // confLineKind classifies a parsed ld.so.conf-style line.
@@ -79,14 +80,6 @@ func collapseInternalWhitespace(s string) string {
 	return out.String()
 }
 
-// splitWS returns the whitespace-separated tokens of s. Empty input
-// returns nil.
-func splitWS(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool {
-		return r == ' ' || r == '\t'
-	})
-}
-
 // parsePreloadLine returns the path tokens carried by one
 // ld.so.preload line. The returned slice may be empty (line was
 // blank or fully commented out) or contain one or more entries.
@@ -98,7 +91,10 @@ func parsePreloadLine(rawLine string) []string {
 	if line == "" {
 		return nil
 	}
-	return splitWS(line)
+	// ld.so separates entries with blanks or colons.
+	return strings.FieldsFunc(line, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == ':'
+	})
 }
 
 // parseConfLine classifies one ld.so.conf-style line. Returns kind
@@ -167,8 +163,7 @@ func hasGlobMeta(p string) bool {
 // order-independent (per-line content_norm_sha256 remains the
 // stacking key in production).
 func Normalize(raw []byte) []byte {
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner := core.NewLineScanner(raw)
 
 	canon := make([]string, 0, 16)
 	for scanner.Scan() {
@@ -197,8 +192,7 @@ func Normalize(raw []byte) []byte {
 // multi-path expansion) is emitted on its own line. Output is
 // sorted.
 func NormalizePreload(raw []byte) []byte {
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner := core.NewLineScanner(raw)
 
 	canon := make([]string, 0, 16)
 	for scanner.Scan() {

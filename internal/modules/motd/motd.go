@@ -25,7 +25,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -127,7 +126,7 @@ func (m *Module) collectStaticFile(ctx context.Context, logical string, emit fun
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -161,12 +160,12 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, isShell bool, e
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -264,20 +263,6 @@ func (m *Module) baseSignals(info os.FileInfo) []string {
 		}
 	}
 	return out
-}
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func snippet(s string) string {

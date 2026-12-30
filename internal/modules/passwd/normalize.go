@@ -5,8 +5,9 @@
 // Canonical-form rules (ADR-0002 per-line plus ADR-0005 for hash
 // handling):
 //
-//   - passwd.user    canonical == raw line (no transformation).
-//     Filter: uid=0 OR shell !∈ {nologin set, false}.
+//   - passwd.user    canonical == raw line; only a password hash stored in
+//     field 2 is replaced by its status word.
+//     Filter: uid=0 OR empty password OR shell !∈ {nologin set, false}.
 //   - passwd.shadow  hash field replaced by status enum
 //     (set/locked/disabled/empty/unknown). content_sha256
 //     AND content_norm_sha256 both over the canonical
@@ -20,6 +21,7 @@ package passwd
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -40,6 +42,25 @@ func shadowStatus(field string) string {
 	default:
 		return "unknown"
 	}
+}
+
+// scrubPassword returns the password field of an /etc/passwd or /etc/group
+// line with any hash replaced by its status word. Without shadow passwords
+// (or when an attacker writes the hash straight into /etc/passwd) the field
+// holds a real crypt string; ADR-0005 applies to it wherever it lives.
+// Placeholders ("x", "*", "!", "!!") and an empty field pass unchanged.
+func scrubPassword(field string) string {
+	switch field {
+	case "", "x", "*", "!", "!!":
+		return field
+	}
+	return shadowStatus(field)
+}
+
+// isUIDZero compares numerically, as getpwnam does: "00" is root too.
+func isUIDZero(uid string) bool {
+	n, err := strconv.ParseUint(strings.TrimSpace(uid), 10, 32)
+	return err == nil && n == 0
 }
 
 // sortCSV splits a comma-separated list, trims each element, drops
@@ -73,8 +94,9 @@ var nologinShells = map[string]struct{}{
 
 // passwdUser is the parsed view of a /etc/passwd line.
 type passwdUser struct {
-	raw   string // line right-trimmed; canonical for passwd.user IS the raw line
+	raw   string // line right-trimmed, password hash scrubbed; also the canonical form
 	user  string
+	pass  string // placeholder or status word, never a hash
 	uid   string
 	gid   string
 	gecos string
@@ -91,9 +113,11 @@ func parsePasswdLine(rawLine string) (passwdUser, bool) {
 	if len(parts) < 7 {
 		return passwdUser{}, false
 	}
+	parts[1] = scrubPassword(parts[1])
 	return passwdUser{
-		raw:   line,
+		raw:   strings.Join(parts, ":"),
 		user:  parts[0],
+		pass:  parts[1],
 		uid:   parts[2],
 		gid:   parts[3],
 		gecos: parts[4],
@@ -105,7 +129,7 @@ func parsePasswdLine(rawLine string) (passwdUser, bool) {
 // shouldEmitUser implements the passwd filter: uid=0 OR shell not in
 // the nologin set. Decision documented in the matrix.yaml notes.
 func shouldEmitUser(pu passwdUser) bool {
-	if pu.uid == "0" {
+	if isUIDZero(pu.uid) || pu.pass == "" {
 		return true
 	}
 	_, isNologin := nologinShells[pu.shell]
@@ -141,9 +165,10 @@ func parseShadowLine(rawLine string) (shadowEntry, bool) {
 
 // groupEntry is the parsed view of a /etc/group line.
 type groupEntry struct {
-	raw     string // raw line, right-trimmed (input to content_sha256)
+	raw     string // right-trimmed line, password scrubbed (input to content_sha256)
 	canon   string // canonical: members sorted alphabetically
 	name    string
+	gid     string
 	members string // sorted, comma-joined
 }
 
@@ -157,8 +182,10 @@ func parseGroupLine(rawLine string) (groupEntry, bool) {
 		return groupEntry{}, false
 	}
 	members := sortCSV(parts[3])
+	parts[1] = scrubPassword(parts[1])
 	return groupEntry{
-		raw:     line,
+		raw:     strings.Join(parts, ":"),
+		gid:     parts[2],
 		canon:   parts[0] + ":" + parts[1] + ":" + parts[2] + ":" + members,
 		name:    parts[0],
 		members: members,

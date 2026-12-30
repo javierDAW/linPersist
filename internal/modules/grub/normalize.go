@@ -1,9 +1,10 @@
 package grub
 
 import (
-	"bufio"
 	"bytes"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // NormalizeConfigLine returns the canonical form of one
@@ -47,11 +48,10 @@ type ConfigEntry struct {
 // ConfigEntry per non-empty non-comment line.
 func ParseConfig(raw []byte) []ConfigEntry {
 	var out []ConfigEntry
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 	var pending strings.Builder
-	for sc.Scan() {
-		line := sc.Text()
+	for i, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
 		trimmed := strings.TrimLeft(line, " \t")
 		if trimmed == "" {
 			continue
@@ -61,8 +61,11 @@ func ParseConfig(raw []byte) []ConfigEntry {
 		}
 		// Honor backslash-newline continuations.
 		if strings.HasSuffix(line, "\\") {
-			pending.WriteString(strings.TrimSuffix(line, "\\"))
-			continue
+			line = strings.TrimSuffix(line, "\\")
+			if i+1 < len(lines) {
+				pending.WriteString(line)
+				continue
+			}
 		}
 		if pending.Len() > 0 {
 			pending.WriteString(line)
@@ -88,8 +91,7 @@ func ParseConfig(raw []byte) []ConfigEntry {
 // per line.
 func NormalizeDropin(raw []byte) []byte {
 	var out bytes.Buffer
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), " \t")
 		if line == "" {
@@ -109,11 +111,7 @@ func NormalizeDropin(raw []byte) []byte {
 // Quoting is handled minimally: strip surrounding `"..."` or `'...'`
 // before searching.
 func HasInitOverride(value string) bool {
-	v := strings.TrimSpace(value)
-	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
-		v = v[1 : len(v)-1]
-	}
-	for _, tok := range strings.Fields(v) {
+	for _, tok := range cmdlineTokens(value) {
 		if strings.HasPrefix(tok, "init=") {
 			return true
 		}
@@ -121,15 +119,16 @@ func HasInitOverride(value string) bool {
 	return false
 }
 
-// ExtractInit returns the path on the right-hand side of an `init=`
-// token, or "" if not present. Used by the module to populate
-// exec_target on records that carry the `grub_cmdline_init` signal.
-func ExtractInit(value string) string {
+func cmdlineTokens(value string) []string {
 	v := strings.TrimSpace(value)
 	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
 		v = v[1 : len(v)-1]
 	}
-	for _, tok := range strings.Fields(v) {
+	return strings.Fields(v)
+}
+
+func ExtractInit(value string) string {
+	for _, tok := range cmdlineTokens(value) {
 		if strings.HasPrefix(tok, "init=") {
 			return strings.TrimPrefix(tok, "init=")
 		}

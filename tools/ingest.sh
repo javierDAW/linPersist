@@ -32,18 +32,18 @@ Options:
                    in-memory and only the Parquet export survives the
                    script's exit.
   -q QUERIES_SQL   Run this SQL file against r after loading. Defaults
-                   to the bundled tools/stack_demo.sql (the 10 expert
+                   to the bundled tools/stack_demo.sql (the 12 expert
                    cookbook queries). Pass -q '' to skip the SQL pass
                    entirely (load-only).
   -h               This message.
 
-The script prints a single summary row to stderr after loading:
-  records=<N> hosts=<H> modules=<M>
-so a wrapping cron job can detect zero-result loads.
+The script prints a summary row after loading:
+  records=<N> hosts=<H> modules=<M> lines=<L>
+followed by a warning when lines were malformed or modules failed.
 
 Examples:
 
-  # Default: run the 10 cookbook queries against the fleet.
+  # Default: run the 12 cookbook queries against the fleet.
   $0 ./fleet-2026-05-17/
 
   # Same, but with an explicit custom SQL pack of your own.
@@ -118,6 +118,9 @@ if [[ ${#matched[@]} -eq 0 ]]; then
     exit 1
 fi
 
+# Non-blank input lines, to report what the load had to skip.
+LINES_TOTAL="$(cat -- "${matched[@]}" | grep -c '[^[:space:]]' || true)"
+
 DB_ARG=":memory:"
 if [[ -n "$DB_OUT" ]]; then
     DB_ARG="$DB_OUT"
@@ -125,20 +128,48 @@ fi
 
 # Build the SQL program incrementally. Each chunk ends with a
 # semicolon so duckdb treats it as one statement at a time.
+#
+# The schema is spelled out (docs/schema-v1.md) instead of inferred: an
+# inferred one lacks every optional field the sampled records did not carry
+# (host_meta.hostname is absent by default), and queries that name it fail.
+sql_quote() { printf '%s' "${1//\'/\'\'}"; }
 SQL=$(cat <<EOF
 CREATE TABLE r AS
-  SELECT * FROM read_ndjson_auto('${PATTERN}', ignore_errors=true);
+  SELECT * FROM read_ndjson('$(sql_quote "$PATTERN")', ignore_errors=true,
+    maximum_object_size=16777216, columns={
+    schema_v: 'INTEGER', host_id: 'VARCHAR',
+    host_meta: 'STRUCT(hostname VARCHAR, hostname_hash VARCHAR, os_id VARCHAR, os_version VARCHAR, kernel VARCHAR, arch VARCHAR, boot_id VARCHAR, tags VARCHAR[], pkg_mgr VARCHAR, provenance_regime VARCHAR)',
+    collected_at: 'TIMESTAMPTZ', agent_version: 'VARCHAR', agent_commit: 'VARCHAR',
+    module: 'VARCHAR', site_class: 'VARCHAR', mitre: 'VARCHAR[]',
+    locus: 'VARCHAR', locus_link_target: 'VARCHAR',
+    owner_uid: 'BIGINT', owner_gid: 'BIGINT', mode: 'VARCHAR',
+    mtime: 'TIMESTAMPTZ', ctime: 'TIMESTAMPTZ', atime: 'TIMESTAMPTZ', size: 'BIGINT',
+    content_sha256: 'VARCHAR', content_norm_sha256: 'VARCHAR', content_snippet: 'VARCHAR',
+    exec_target: 'VARCHAR', exec_target_sha256: 'VARCHAR', exec_target_pkg: 'VARCHAR',
+    exec_target_pkg_status: 'VARCHAR', exec_target_signed: 'BOOLEAN',
+    relations: 'VARCHAR[]', signals: 'VARCHAR[]',
+    errors: 'STRUCT(field VARCHAR, code VARCHAR, msg VARCHAR)[]'});
+-- ignore_errors turns a malformed line into a row of NULLs.
+DELETE FROM r WHERE module IS NULL OR site_class IS NULL;
 SELECT
   'records=' || count(*)
   || ' hosts=' || count(DISTINCT host_id)
-  || ' modules=' || count(DISTINCT module)        AS summary
+  || ' modules=' || count(DISTINCT module)
+  || ' lines=${LINES_TOTAL}'                      AS summary
 FROM r;
+SELECT 'WARNING: ' || (${LINES_TOTAL} - count(*)) || ' malformed line(s) skipped' AS warning
+FROM r HAVING count(*) < ${LINES_TOTAL};
+SELECT host_id, module, errors[1].code AS code,
+       'module did not finish: its findings are missing or partial' AS warning
+FROM r WHERE site_class = 'agent.collection' ORDER BY ALL;
+-- The agent's own failure records are not persistence evidence.
+DELETE FROM r WHERE site_class = 'agent.collection';
 EOF
 )
 
 if [[ -n "$PARQUET_OUT" ]]; then
     SQL+="
-COPY (SELECT * FROM r) TO '${PARQUET_OUT}' (FORMAT PARQUET, COMPRESSION 'ZSTD');
+COPY (SELECT * FROM r) TO '$(sql_quote "$PARQUET_OUT")' (FORMAT PARQUET, COMPRESSION 'ZSTD');
 "
 fi
 

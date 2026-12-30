@@ -16,10 +16,10 @@
 package systemd
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // Section is one [Section] block of a unit file with the key=value
@@ -132,8 +132,7 @@ func ParseUnitFile(raw []byte) ([]Section, []ParseError) {
 // holds the 1-based source line number of the FIRST physical line of
 // logical line i (used for error reporting).
 func joinContinuations(raw []byte) (logical []string, lineMap []int) {
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	sc := core.NewLineScanner(raw)
 	var physical []string
 	for sc.Scan() {
 		physical = append(physical, sc.Text())
@@ -158,11 +157,23 @@ func joinContinuations(raw []byte) (logical []string, lineMap []int) {
 			}
 			text = trimmed[:len(trimmed)-1]
 			i++
-			text += physical[i]
+			// systemd.syntax(7): comment lines inside a continued value
+			// are ignored, they neither end it nor join it.
+			for i+1 < len(physical) && isCommentLine(physical[i]) {
+				i++
+			}
+			if !isCommentLine(physical[i]) {
+				text += physical[i]
+			}
 		}
 		logical = append(logical, text)
 		lineMap = append(lineMap, start)
 		i++
 	}
 	return logical, lineMap
+}
+
+func isCommentLine(l string) bool {
+	t := strings.TrimLeft(l, " \t")
+	return t != "" && (t[0] == '#' || t[0] == ';')
 }

@@ -92,8 +92,23 @@ var Signals = []SignalDef{
 	},
 	{
 		Name:        SignalMountShadowsPath,
-		Description: "collected artifact's locus is a single-file bind/overlay mount target (/proc/self/mountinfo) — runtime-vs-disk desync; advisory/LFA, not a Q7 verdict",
+		Description: "collected artifact's locus is a single-file bind/overlay mount target (/proc/self/mountinfo): the file underneath is hidden; advisory/LFA, not a Q7 verdict",
 		EmittedBy:   []string{"core/mountinfo"},
+	},
+	{
+		Name:        SignalPersistenceDirMounted,
+		Description: "a mount covers a persistence directory and hides its real contents",
+		EmittedBy:   []string{"mounts"},
+	},
+	{
+		Name:        SignalProcPidMounted,
+		Description: "a mount covers /proc/<pid> and hides that process from every /proc reader",
+		EmittedBy:   []string{"mounts"},
+	},
+	{
+		Name:        SignalOversizedUnparsed,
+		Description: "persistence file above the size cap: collected but not parsed (padding evasion)",
+		EmittedBy:   []string{"core/readfile"},
 	},
 	{
 		Name:        SignalImmutableFlag,
@@ -196,7 +211,7 @@ var Signals = []SignalDef{
 	{
 		Name:        SignalShellIndirect,
 		Description: "exec_target is a common shell or interpreter — actual command is inside a -c argument",
-		EmittedBy:   []string{"cron", "dbus", "kmod", "systemd", "udev", "xdg"},
+		EmittedBy:   []string{"confexec", "cron", "dbus", "kmod", "systemd", "udev", "xdg"},
 	},
 	{
 		Name:        SignalUnqualifiedExecTarget,
@@ -235,6 +250,16 @@ var Signals = []SignalDef{
 		EmittedBy:   []string{"ssh"},
 	},
 	{
+		Name:        SignalSSHKeyServiceAccount,
+		Description: "unrestricted authorized key for a system account (uid 1-999 with its home outside /home)",
+		EmittedBy:   []string{"ssh"},
+	},
+	{
+		Name:        SignalSSHKeyRelocated,
+		Description: "authorized key in a file reached only through AuthorizedKeysFile, outside /etc/ssh and ~/.ssh/authorized_keys",
+		EmittedBy:   []string{"ssh"},
+	},
+	{
 		Name:        SignalSSHForcedCommand,
 		Description: "ssh.authkeys options list contains command=\"...\" forcing a specific command on login",
 		EmittedBy:   []string{"ssh"},
@@ -251,7 +276,12 @@ var Signals = []SignalDef{
 		Name:        SignalSudoersNoPasswd,
 		Description: "sudoers user-spec record carries the NOPASSWD: tag",
 		EmittedBy:   []string{"sudoers"},
+	}, {
+		Name:        SignalSudoersAuthenticateDisabled,
+		Description: "sudoers Defaults line turns authentication off (!authenticate) for its whole scope",
+		EmittedBy:   []string{"sudoers"},
 	},
+
 	{
 		Name:        SignalSudoersAllCommands,
 		Description: "sudoers user-spec record's command list contains the ALL token",
@@ -310,7 +340,7 @@ var Signals = []SignalDef{
 	},
 	{
 		Name:        SignalPasswdNoPassword,
-		Description: "passwd.shadow record has password_status == empty (account accepts logins with no challenge)",
+		Description: "passwd.shadow (or /etc/passwd itself) has an empty password field (account accepts logins with no challenge)",
 		EmittedBy:   []string{"passwd"},
 	},
 
@@ -355,7 +385,12 @@ var Signals = []SignalDef{
 		Name:        SignalSystemdAuxExecUnmanaged,
 		Description: "systemd ExecStartPre/Post/StopPost/Reload/Condition target is orphan, package-unowned or under a tmp dir (drop-in behavior injection)",
 		EmittedBy:   []string{"systemd"},
+	}, {
+		Name:        SignalSystemdEnvInjection,
+		Description: "unit Environment= points LD_PRELOAD/LD_AUDIT/BASH_ENV/ENV at a temp-class or package-unowned file",
+		EmittedBy:   []string{"systemd"},
 	},
+
 	{
 		Name:        SignalSystemdInstallAliasExternal,
 		Description: "systemd unit's [Install] Alias= lists a target that resolves outside the walked loci",
@@ -431,6 +466,11 @@ var Signals = []SignalDef{
 		EmittedBy:   []string{"tmpfiles"},
 	},
 	{
+		Name:        SignalTmpfilesWritesPersistence,
+		Description: "systemd.tmpfiles directive writes content into a path the system executes or trusts (cron, units, sudoers, ld.so.preload...)",
+		EmittedBy:   []string{"tmpfiles"},
+	},
+	{
 		Name:        SignalSysusersUIDZero,
 		Description: "systemd.sysusers directive declares a uid-0 user with a non-root name",
 		EmittedBy:   []string{"sysusers"},
@@ -469,7 +509,17 @@ var Signals = []SignalDef{
 		Name:        SignalGroupRootMembership,
 		Description: "non-root user is a member of the root group — unlocks numerous setgid binaries (T1098.007)",
 		EmittedBy:   []string{"passwd"},
+	}, {
+		Name:        SignalGroupDiskMembership,
+		Description: "a non-root user is a member of the disk group (raw block device access)",
+		EmittedBy:   []string{"passwd"},
 	},
+	{
+		Name:        SignalGroupShadowMembership,
+		Description: "a non-root user is a member of the shadow group (reads every password hash)",
+		EmittedBy:   []string{"passwd"},
+	},
+
 	{
 		Name:        SignalSuidBitSet,
 		Description: "file has the setuid bit (04000); pair with non_package_path for the T1548.001 implant shape",

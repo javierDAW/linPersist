@@ -1,7 +1,6 @@
 package confexec
 
 import (
-	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +25,7 @@ func cmdArg0(cmd string) string {
 	if len(fields) == 0 {
 		return ""
 	}
-	tok := strings.Trim(fields[0], "\"'")
+	tok := strings.TrimRight(strings.Trim(fields[0], "\"'"), ";&|")
 	if !strings.HasPrefix(tok, "/") || len(tok) < 2 {
 		return ""
 	}
@@ -38,9 +37,49 @@ func cmdArg0(cmd string) string {
 
 // scanLines yields each line with leading whitespace trimmed, skipping
 // blank lines and # comments.
+// commandEdge builds the edge for one command line. Commands that start with
+// a bare name (grep, systemctl...) are vendor noise and yield nothing, unless
+// the line runs a temp-class payload or matches a behavioral grammar
+// (`curl … | sh`): then the bare name is the target.
+func commandEdge(cmd, snippet string) (Edge, bool) {
+	if t := cmdArg0(cmd); t != "" {
+		return Edge{Target: t, Snippet: snippet, Exec: cmd}, true
+	}
+	for _, line := range strings.Split(cmd, "\n") {
+		if core.TmpPayload(line) == "" && len(core.ScanBehavioral(line)) == 0 {
+			continue
+		}
+		if cmds := core.Commands(line); len(cmds) > 0 {
+			return Edge{Target: cmds[0][0], Snippet: snippet, Exec: cmd}, true
+		}
+	}
+	// `nice /opt/x`, `bash /opt/x`: kept only if /opt/x turns out unmanaged.
+	if cmds := core.Commands(cmd); len(cmds) > 0 && strings.Contains(cmd, "/") {
+		return Edge{Target: cmds[0][0], Snippet: snippet, Exec: cmd, Bare: true}, true
+	}
+	return Edge{}, false
+}
+
+// splitUnquoted splits s on sep outside double quotes.
+func splitUnquoted(s string, sep byte) []string {
+	var out []string
+	start, inQ := 0, false
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '\\':
+			i++
+		case s[i] == '"':
+			inQ = !inQ
+		case s[i] == sep && !inQ:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, s[start:])
+}
+
 func eachLine(raw []byte, fn func(line string)) {
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -61,23 +100,23 @@ func parseAliases(raw []byte, logical string, _ *Module) []Edge {
 	eachLine(raw, func(line string) {
 		var targets []string
 		if isForward {
-			targets = []string{line}
+			targets = splitUnquoted(line, ',')
 		} else {
 			i := strings.IndexByte(line, ':')
 			if i <= 0 {
 				return
 			}
-			targets = strings.Split(line[i+1:], ",")
+			targets = splitUnquoted(line[i+1:], ',')
 		}
 		for _, t := range targets {
 			t = strings.TrimSpace(t)
-			t = strings.Trim(t, "\"'")
-			t = strings.TrimSpace(t)
-			if !strings.HasPrefix(t, "|") {
+			pipe := strings.HasPrefix(t, "|") // |"cmd args"
+			t = strings.TrimSpace(strings.Trim(strings.TrimPrefix(t, "|"), "\"'"))
+			if !pipe && !strings.HasPrefix(t, "|") { // "|cmd args"
 				continue
 			}
-			if arg0 := cmdArg0(strings.TrimPrefix(t, "|")); arg0 != "" {
-				out = append(out, Edge{Target: arg0, Snippet: line})
+			if e, ok := commandEdge(strings.TrimPrefix(t, "|"), line); ok {
+				out = append(out, e)
 			}
 		}
 	})
@@ -96,8 +135,8 @@ func parseIncron(raw []byte, _ string, _ *Module) []Edge {
 			return
 		}
 		cmd := strings.Join(fields[2:], " ")
-		if arg0 := cmdArg0(cmd); arg0 != "" {
-			out = append(out, Edge{Target: arg0, Snippet: line})
+		if e, ok := commandEdge(cmd, line); ok {
+			out = append(out, e)
 		}
 	})
 	return out
@@ -118,14 +157,16 @@ func parseLogrotate(raw []byte, _ string, _ *Module) []Edge {
 	var out []Edge
 	var inScript bool
 	var body []string
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	flush := func() {
 		if len(body) == 0 {
 			return
 		}
-		if t := core.ExtractExecTarget([]byte(strings.Join(body, "\n"))); t != "" {
-			out = append(out, Edge{Target: t, Snippet: body[0]})
+		script := strings.Join(body, "\n")
+		if t := core.ExtractExecTarget([]byte(script)); t != "" {
+			out = append(out, Edge{Target: t, Snippet: body[0], Exec: script})
+		} else if e, ok := commandEdge(script, body[0]); ok {
+			out = append(out, e)
 		}
 		body = nil
 	}
@@ -157,8 +198,14 @@ func parseLogrotate(raw []byte, _ string, _ *Module) []Edge {
 // parsePkgmgrHook handles two grammars by locus: apt.conf `*-Invoke {"cmd";}`
 // quoted-command lists, and dnf/yum `*.action` files (`match:state:command`).
 func parsePkgmgrHook(raw []byte, logical string, _ *Module) []Edge {
-	if strings.HasSuffix(logical, ".action") {
-		return parseDnfAction(raw)
+	switch {
+	case strings.HasSuffix(logical, ".action"):
+		return parseDnfAction(raw, 3)
+	case strings.HasSuffix(logical, ".actions"):
+		// dnf5: callback:package_filter:direction:options:command
+		return parseDnfAction(raw, 5)
+	case strings.HasSuffix(logical, ".hook"):
+		return parseAlpmHook(raw)
 	}
 	return parseAptConf(raw)
 }
@@ -166,36 +213,53 @@ func parsePkgmgrHook(raw []byte, logical string, _ *Module) []Edge {
 func parseAptConf(raw []byte) []Edge {
 	var out []Edge
 	var inInvoke bool
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		line := sc.Text()
-		if strings.Contains(line, "-Invoke") {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if low := strings.ToLower(line); strings.Contains(low, "-invoke") || strings.Contains(low, "pre-install-pkgs") {
 			inInvoke = true
 		}
 		if inInvoke {
 			for _, q := range quotedStrings(line) {
-				if arg0 := cmdArg0(q); arg0 != "" {
-					out = append(out, Edge{Target: arg0, Snippet: strings.TrimSpace(line)})
+				if e, ok := commandEdge(strings.ReplaceAll(q, `\"`, `"`), strings.TrimSpace(line)); ok {
+					out = append(out, e)
 				}
 			}
 		}
-		if strings.Contains(line, "}") {
+		if parts := splitUnquoted(line, '}'); len(parts) > 1 {
 			inInvoke = false
 		}
 	}
 	return out
 }
 
-func parseDnfAction(raw []byte) []Edge {
+func parseDnfAction(raw []byte, fields int) []Edge {
 	var out []Edge
 	eachLine(raw, func(line string) {
-		parts := strings.SplitN(line, ":", 3)
-		if len(parts) < 3 {
+		parts := strings.SplitN(line, ":", fields)
+		if len(parts) < fields {
 			return
 		}
-		if arg0 := cmdArg0(parts[2]); arg0 != "" {
-			out = append(out, Edge{Target: arg0, Snippet: line})
+		if e, ok := commandEdge(strings.TrimSpace(parts[fields-1]), line); ok {
+			out = append(out, e)
+		}
+	})
+	return out
+}
+
+// parseAlpmHook reads the Exec= line of a pacman hook.
+func parseAlpmHook(raw []byte) []Edge {
+	var out []Edge
+	eachLine(raw, func(line string) {
+		key, val, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(key) != "Exec" {
+			return
+		}
+		if e, ok := commandEdge(strings.TrimSpace(val), line); ok {
+			out = append(out, e)
 		}
 	})
 	return out
@@ -210,7 +274,16 @@ func quotedStrings(line string) []string {
 			break
 		}
 		rest := line[i+1:]
-		j := strings.IndexByte(rest, '"')
+		j := 0
+		for j < len(rest) && rest[j] != '"' {
+			if rest[j] == '\\' {
+				j++
+			}
+			j++
+		}
+		if j >= len(rest) {
+			j = -1
+		}
 		if j < 0 {
 			break
 		}
@@ -286,15 +359,22 @@ func parseNsswitch(raw []byte, _ string, m *Module) []Edge {
 				continue
 			}
 			low := strings.ToLower(tok)
-			if _, ok := nssVendorTokens[low]; ok {
-				continue
-			}
+			_, vendor := nssVendorTokens[low]
 			if _, dup := seen[low]; dup {
 				continue
 			}
 			seen[low] = struct{}{}
 			soname := "libnss_" + tok + ".so.2"
-			if resolved := m.findLib(soname); resolved != "" {
+			resolved := m.findLib(soname)
+			if vendor && resolved != "" {
+				// A well-known name only earns silence when the library
+				// behind it is the packaged one.
+				_, st := m.opts.Provenance.LookupPath(resolved)
+				if st != core.PkgStatusOrphan && len(core.VerifyTarget(m.opts.Provenance, resolved)) == 0 {
+					continue
+				}
+			}
+			if resolved != "" {
 				out = append(out, Edge{Target: resolved, Snippet: line})
 			}
 		}
@@ -356,6 +436,16 @@ func nodeRequirePath(val string) string {
 // the hooksPath value is lifted; the confexec machinery then gates on the
 // usual non-package / tmp / orphan co-indicators, so a settled vendor hooks
 // directory stays silent. Git config keys are case-insensitive.
+// gitCommandKeys are the settings whose value git executes.
+var gitCommandKeys = map[string]bool{
+	"core.fsmonitor": true, "core.sshcommand": true, "core.pager": true,
+	"core.editor": true, "core.askpass": true, "core.gitproxy": true,
+	"sequence.editor": true, "credential.helper": true, "diff.external": true,
+	"diff.textconv": true, "diff.command": true, "merge.driver": true,
+	"filter.clean": true, "filter.smudge": true, "filter.process": true,
+	"gpg.program": true, "sendemail.sendmailcmd": true,
+}
+
 func parseGitConfig(raw []byte, _ string, _ *Module) []Edge {
 	var out []Edge
 	section := ""
@@ -365,26 +455,44 @@ func parseGitConfig(raw []byte, _ string, _ *Module) []Edge {
 			return
 		}
 		if strings.HasPrefix(line, "[") {
-			s := strings.Trim(line, "[]")
+			end := strings.IndexByte(line, ']')
+			if end < 0 {
+				return
+			}
+			s := line[1:end]
 			if i := strings.IndexAny(s, " \t\""); i >= 0 {
 				s = s[:i] // [core "sub"] -> core
 			}
 			section = strings.ToLower(strings.TrimSpace(s))
-			return
-		}
-		if section != "core" {
-			return
+			// `[core] hooksPath = x` on one line is legal.
+			if line = strings.TrimSpace(line[end+1:]); line == "" {
+				return
+			}
 		}
 		eq := strings.IndexByte(line, '=')
 		if eq <= 0 {
 			return
 		}
-		if strings.ToLower(strings.TrimSpace(line[:eq])) != "hookspath" {
+		key := section + "." + strings.ToLower(strings.TrimSpace(line[:eq]))
+		val := strings.TrimSpace(line[eq+1:])
+		if key == "core.hookspath" {
+			if val = strings.Trim(val, "\"'"); val != "" {
+				out = append(out, Edge{Target: val, Snippet: line})
+			}
 			return
 		}
-		val := strings.Trim(strings.TrimSpace(line[eq+1:]), "\"'")
-		if val != "" {
-			out = append(out, Edge{Target: val, Snippet: line})
+		if !gitCommandKeys[key] && section != "alias" {
+			return
+		}
+		// "!cmd" runs through the shell; a bare git subcommand does not run
+		// anything new. Unlike hooksPath, only an absolute program or a
+		// suspicious line is worth a record: editors and pagers are not.
+		cmd := strings.ReplaceAll(strings.Trim(val, `"`), `\"`, `"`)
+		if section == "alias" && !strings.HasPrefix(cmd, "!") {
+			return
+		}
+		if e, ok := commandEdge(strings.TrimPrefix(cmd, "!"), line); ok {
+			out = append(out, e)
 		}
 	})
 	return out
@@ -401,10 +509,18 @@ func parsePhpIni(raw []byte, _ string, _ *Module) []Edge {
 			return
 		}
 		key := strings.ToLower(strings.TrimSpace(line[:eq]))
-		if key != "auto_prepend_file" && key != "auto_append_file" {
+		// FPM pools spell it php_admin_value[auto_prepend_file].
+		if i := strings.IndexByte(key, '['); i > 0 && strings.HasPrefix(key, "php_") {
+			key = strings.Trim(key[i:], "[]")
+		}
+		switch key {
+		case "auto_prepend_file", "auto_append_file":
+		case "extension", "zend_extension": // a path loads any .so into PHP
+		default:
 			return
 		}
-		val := strings.Trim(strings.TrimSpace(line[eq+1:]), "\"'")
+		val := strings.TrimSpace(splitUnquoted(line[eq+1:], ';')[0])
+		val = strings.Trim(val, "\"'")
 		if arg0 := cmdArg0(val); arg0 != "" {
 			out = append(out, Edge{Target: arg0, Snippet: line})
 		}
@@ -439,11 +555,103 @@ func parseEnvironmentD(raw []byte, _ string, _ *Module) []Edge {
 		// LD_PRELOAD may list several .so separated by space/colon; take
 		// the first absolute token.
 		toks := strings.FieldsFunc(val, func(r rune) bool { return r == ' ' || r == ':' })
-		if len(toks) == 0 {
+		for _, tok := range toks {
+			if arg0 := cmdArg0(tok); arg0 != "" {
+				out = append(out, Edge{Target: arg0, Snippet: line})
+			}
+		}
+	})
+	return out
+}
+
+// --- systemd manager configuration ---
+
+// parseManagerConf lifts the loader and shell-startup variables that
+// system.conf / user.conf hand to every service.
+func parseManagerConf(raw []byte, _ string, m *Module) []Edge {
+	joined := strings.ReplaceAll(string(raw), "\\\n", " ")
+	var out []Edge
+	eachLine([]byte(joined), func(line string) {
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
 			return
 		}
-		if arg0 := cmdArg0(toks[0]); arg0 != "" {
-			out = append(out, Edge{Target: arg0, Snippet: line})
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "defaultenvironment", "managerenvironment":
+		default:
+			return
+		}
+		for _, kv := range core.SplitCommand(val) {
+			for _, e := range parseEnvironmentD([]byte(kv), "", m) {
+				e.Snippet = line
+				out = append(out, e)
+			}
+		}
+	})
+	return out
+}
+
+// --- xinetd / inetd ---
+
+var shellNames = map[string]bool{
+	"sh": true, "bash": true, "dash": true, "zsh": true, "ash": true, "ksh": true, "busybox": true,
+}
+
+func isShell(p string) bool { return shellNames[filepath.Base(p)] }
+
+// parseInetd reads xinetd service blocks and classic inetd.conf lines. A
+// disabled service yields nothing: it does not run.
+func parseInetd(raw []byte, logical string, _ *Module) []Edge {
+	var out []Edge
+	add := func(server, args, snippet string) {
+		// tcpd is an access-control wrapper: the program is its argument.
+		if f := strings.Fields(args); filepath.Base(server) == "tcpd" && len(f) > 0 && strings.HasPrefix(f[0], "/") {
+			server, args = f[0], strings.Join(f[1:], " ")
+		}
+		cmd := strings.TrimSpace(server + " " + args)
+		if e, ok := commandEdge(cmd, snippet); ok {
+			out = append(out, e)
+		}
+	}
+	if strings.HasPrefix(logical, "/etc/inetd.") {
+		eachLine(raw, func(line string) {
+			f := strings.Fields(line)
+			if len(f) < 6 || !strings.HasPrefix(f[5], "/") {
+				return // "internal" services have no program
+			}
+			args := f[6:]
+			if len(args) > 0 && filepath.Base(f[5]) != "tcpd" {
+				args = args[1:] // argv[0]
+			}
+			add(f[5], strings.Join(args, " "), line)
+		})
+		return out
+	}
+	var name, server, args string
+	var disabled, inBlock bool
+	eachLine(raw, func(line string) {
+		switch {
+		case strings.HasPrefix(line, "}"):
+			if inBlock && !disabled && server != "" {
+				add(server, args, strings.TrimSpace("service "+name+" server="+server+" "+args))
+			}
+			inBlock = false
+		case !inBlock:
+			f := strings.Fields(strings.TrimSuffix(line, "{"))
+			if len(f) == 2 && f[0] == "service" {
+				name, server, args, disabled, inBlock = f[1], "", "", false, true
+			}
+		default:
+			k, v, _ := strings.Cut(line, "=")
+			v = strings.TrimSpace(v)
+			switch strings.TrimRight(strings.TrimSpace(k), "+ ") {
+			case "server":
+				server = v
+			case "server_args":
+				args = strings.TrimSpace(args + " " + v)
+			case "disable":
+				disabled = strings.EqualFold(v, "yes")
+			}
 		}
 	})
 	return out
@@ -463,7 +671,10 @@ func parseEnvironmentD(raw []byte, _ string, _ *Module) []Edge {
 // non_package_path on every script.
 func parseShellBody(raw []byte, _ string, _ *Module) []Edge {
 	if t := core.ExtractExecTarget(raw); t != "" {
-		return []Edge{{Target: t, Snippet: firstCodeLine(raw)}}
+		return []Edge{{Target: t, Snippet: firstCodeLine(raw), Exec: string(raw)}}
+	}
+	if e, ok := commandEdge(string(raw), firstCodeLine(raw)); ok {
+		return []Edge{e}
 	}
 	return nil
 }
@@ -532,7 +743,7 @@ func underSuspiciousDir(p string) bool {
 }
 
 func firstCodeLine(raw []byte) string {
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line != "" && !strings.HasPrefix(line, "#") {

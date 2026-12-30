@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"strings"
 )
 
 // diffHTMLTmpl is the standalone HTML template for diff output.
@@ -53,6 +54,9 @@ const diffHTMLTmpl = `<!doctype html>
     <span class="mark-remove">-{{len .HostsDisappeared}}</span> disappeared
 </div>
 
+{{range .Incomplete}}
+<p class="mark-delta">⚠ module {{.Module}} did not finish on {{.Host}} ({{.Code}}): its differences below may be artifacts.</p>
+{{end}}
 {{if .HostsDisappeared}}
 <h2>Hosts disappeared ({{len .HostsDisappeared}})</h2>
 <p>Hosts present in prev but absent from curr. Per-record entries
@@ -85,13 +89,14 @@ are suppressed; per ADR-0015 this surfaces as a host-level row.</p>
 <h2>Added records ({{len .Added}})</h2>
 <p>Records present in curr that have no identity match in prev.</p>
 <table>
-  <tr><th>mark</th><th>host</th><th>module</th><th>site_class</th><th>locus</th></tr>
+  <tr><th>mark</th><th>host</th><th>module</th><th>site_class</th><th>locus</th><th>snippet</th></tr>
   {{range .Added}}
   <tr><td class="mark mark-add">+</td>
       <td>{{.Host}}</td>
       <td>{{.Module}}</td>
       <td>{{.SiteClass}}</td>
-      <td class="locus">{{.Locus}}</td></tr>
+      <td class="locus">{{.Locus}}</td>
+      <td class="locus">{{.Snippet}}</td></tr>
   {{end}}
 </table>
 {{end}}
@@ -100,13 +105,14 @@ are suppressed; per ADR-0015 this surfaces as a host-level row.</p>
 <h2>Removed records ({{len .Removed}})</h2>
 <p>Records present in prev that have no identity match in curr.</p>
 <table>
-  <tr><th>mark</th><th>host</th><th>module</th><th>site_class</th><th>locus</th></tr>
+  <tr><th>mark</th><th>host</th><th>module</th><th>site_class</th><th>locus</th><th>snippet</th></tr>
   {{range .Removed}}
   <tr><td class="mark mark-remove">-</td>
       <td>{{.Host}}</td>
       <td>{{.Module}}</td>
       <td>{{.SiteClass}}</td>
-      <td class="locus">{{.Locus}}</td></tr>
+      <td class="locus">{{.Locus}}</td>
+      <td class="locus">{{.Snippet}}</td></tr>
   {{end}}
 </table>
 {{end}}
@@ -114,16 +120,16 @@ are suppressed; per ADR-0015 this surfaces as a host-level row.</p>
 {{if .Changed}}
 <h2>Changed records ({{len .Changed}})</h2>
 <p>Records with the same (host, module, site_class, locus) tuple
-but different content_norm_sha256 between prev and curr.</p>
+whose content, or the state around it, differs between prev and curr.</p>
 <table>
-  <tr><th>mark</th><th>host</th><th>module</th><th>site_class</th><th>locus</th><th>prev / curr hash</th></tr>
+  <tr><th>mark</th><th>host</th><th>module</th><th>site_class</th><th>locus</th><th>what changed</th></tr>
   {{range .Changed}}
   <tr><td class="mark mark-delta">D</td>
       <td>{{.Host}}</td>
       <td>{{.Module}}</td>
       <td>{{.SiteClass}}</td>
       <td class="locus">{{.Locus}}</td>
-      <td class="hash">{{.PrevHash}} &rarr; {{.CurrHash}}</td></tr>
+      <td class="hash">{{if .Reasons}}{{.Reasons}}{{else}}{{.PrevHash}}: {{.PrevSnippet}}<br>&rarr; {{.CurrHash}}: {{.CurrSnippet}}{{end}}</td></tr>
   {{end}}
 </table>
 {{end}}
@@ -152,6 +158,7 @@ type diffHTMLData struct {
 	HostsAppeared    []HostChange
 	HostsDisappeared []HostChange
 	Empty            bool
+	Incomplete       []CollectionFailure
 }
 
 type diffRowHTML struct {
@@ -159,6 +166,7 @@ type diffRowHTML struct {
 	Module    string
 	SiteClass string
 	Locus     string
+	Snippet   string
 }
 
 type diffChangedHTML struct {
@@ -168,6 +176,10 @@ type diffChangedHTML struct {
 	Locus     string
 	PrevHash  string
 	CurrHash  string
+
+	PrevSnippet string
+	CurrSnippet string
+	Reasons     string // set only when the content is equal
 }
 
 // renderDiffHTML writes a self-contained HTML report describing a
@@ -177,16 +189,22 @@ func renderDiffHTML(w io.Writer, ds DiffSet, title string) error {
 	for _, r := range ds.Added {
 		added = append(added, diffRowHTML{
 			Host: hostKey(r), Module: r.Module, SiteClass: r.SiteClass, Locus: r.Locus,
+			Snippet: snippetTrim(r.ContentSnippet, 0),
 		})
 	}
 	removed := make([]diffRowHTML, 0, len(ds.Removed))
 	for _, r := range ds.Removed {
 		removed = append(removed, diffRowHTML{
 			Host: hostKey(r), Module: r.Module, SiteClass: r.SiteClass, Locus: r.Locus,
+			Snippet: snippetTrim(r.ContentSnippet, 0),
 		})
 	}
 	changed := make([]diffChangedHTML, 0, len(ds.Changed))
 	for _, p := range ds.Changed {
+		reasons := ""
+		if p.Prev.ContentNormSHA256 == p.Curr.ContentNormSHA256 {
+			reasons = "same content; changed: " + strings.Join(p.Reasons, ", ")
+		}
 		changed = append(changed, diffChangedHTML{
 			Host:      hostKey(p.Curr),
 			Module:    p.Curr.Module,
@@ -194,6 +212,10 @@ func renderDiffHTML(w io.Writer, ds DiffSet, title string) error {
 			Locus:     p.Curr.Locus,
 			PrevHash:  shortHash(p.Prev.ContentNormSHA256),
 			CurrHash:  shortHash(p.Curr.ContentNormSHA256),
+
+			PrevSnippet: snippetTrim(p.Prev.ContentSnippet, 0),
+			CurrSnippet: snippetTrim(p.Curr.ContentSnippet, 0),
+			Reasons:     reasons,
 		})
 	}
 
@@ -208,6 +230,7 @@ func renderDiffHTML(w io.Writer, ds DiffSet, title string) error {
 		Changed:          changed,
 		HostsAppeared:    ds.HostsAppeared,
 		HostsDisappeared: ds.HostsDisappeared,
+		Incomplete:       ds.Incomplete,
 		Empty: len(added) == 0 && len(removed) == 0 && len(changed) == 0 &&
 			len(ds.HostsAppeared) == 0 && len(ds.HostsDisappeared) == 0,
 	}

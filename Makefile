@@ -88,8 +88,8 @@ audit:
 # duckdb-equiv is the Go<->SQL row-count equivalence gate (the CI job
 # "Go <-> SQL equivalence (DuckDB)"): go test -tags=duckdb ./tools/...
 # cross-checks every Q1..Q12 in cmd/linpersist-report against the hand-
-# written tools/stack_demo.sql on a synthetic fixture, asserting the
-# divergence shape recorded in baselineDrift has not silently changed.
+# written tools/stack_demo.sql on a synthetic fixture and requires the
+# same row count for every query.
 # It needs a `duckdb` binary; with none on PATH it SKIPS (with a notice)
 # rather than failing, so the local `make audit` stays usable for devs
 # without duckdb -- CI always provides it, so the gate is enforced there.

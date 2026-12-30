@@ -1,9 +1,10 @@
 package cron
 
 import (
-	"bufio"
 	"bytes"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // lineKind classifies a parsed crontab line.
@@ -204,8 +205,7 @@ func canonicalLine(pl parsedLine) string {
 //
 // hasUser controls whether the format includes a USER column.
 func Normalize(raw []byte, hasUser bool) []byte {
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner := core.NewLineScanner(raw)
 
 	canon := make([]string, 0, 16)
 	for scanner.Scan() {

@@ -50,6 +50,12 @@ import (
 type Edge struct {
 	Target  string
 	Snippet string
+	// Exec is the full command (or script body) for the behavioral and
+	// temp-payload scans. Empty means Snippet.
+	Exec string
+	// Bare marks a command that starts with a bare name. Vendor files are
+	// full of them, so it only counts when it runs an unmanaged payload.
+	Bare bool
 }
 
 // grammarFn parses one config file's bytes and returns the exec edges it
@@ -107,6 +113,8 @@ var sites = []site{
 			"/etc/apt/apt.conf", "/etc/apt/apt.conf.d/*",
 			"/etc/dnf/plugins/post-transaction-actions.d/*.action",
 			"/etc/yum/post-actions/*.action",
+			"/etc/dnf/libdnf5-plugins/actions.d/*.actions",
+			"/etc/pacman.d/hooks/*.hook", "/usr/share/libalpm/hooks/*.hook",
 		},
 		parse: parsePkgmgrHook,
 	},
@@ -127,6 +135,8 @@ var sites = []site{
 		mitre: []string{"T1546"},
 		loci: []string{
 			"/etc/php.ini", "/etc/php/*/*/php.ini", "/etc/php*/php.ini", "/etc/php.d/*.ini",
+			"/etc/php/*/*/conf.d/*.ini", "/etc/php*/conf.d/*.ini",
+			"/etc/php/*/fpm/pool.d/*.conf", "/etc/php-fpm.d/*.conf", "/etc/php*/php-fpm.d/*.conf",
 		},
 		parse: parsePhpIni,
 	},
@@ -141,12 +151,39 @@ var sites = []site{
 		parse: parseEnvironmentD,
 	},
 	{
+		// DefaultEnvironment= reaches every service the manager starts.
+		class: "systemd.managerconf",
+		mitre: []string{"T1574.006"},
+		loci: []string{
+			"/etc/systemd/system.conf", "/etc/systemd/system.conf.d/*.conf",
+			"/run/systemd/system.conf.d/*.conf", "/usr/lib/systemd/system.conf.d/*.conf",
+			"/usr/local/lib/systemd/system.conf.d/*.conf",
+			"/etc/systemd/user.conf", "/etc/systemd/user.conf.d/*.conf",
+			"/run/systemd/user.conf.d/*.conf", "/usr/lib/systemd/user.conf.d/*.conf",
+			"/usr/local/lib/systemd/user.conf.d/*.conf",
+			"/root/.config/systemd/user.conf", "/home/*/.config/systemd/user.conf",
+		},
+		parse: parseManagerConf,
+	},
+	{
+		// A superserver runs a program of the attacker's choice for whoever
+		// connects to the port.
+		class: "xinetd.d",
+		mitre: []string{"T1543"},
+		loci:  []string{"/etc/xinetd.conf", "/etc/xinetd.d/*", "/etc/inetd.conf", "/etc/inetd.d/*"},
+		parse: parseInetd,
+	},
+	{
 		class: "xsession.d",
 		mitre: []string{"T1037"},
 		loci: []string{
 			"/etc/X11/Xsession.d/*", "/etc/X11/xinit/xinitrc.d/*",
 			"/root/.xprofile", "/home/*/.xprofile",
 			"/root/.xsession", "/home/*/.xsession",
+			"/root/.xinitrc", "/home/*/.xinitrc",
+			"/root/.xsessionrc", "/home/*/.xsessionrc",
+			"/etc/X11/xinit/xinitrc", "/etc/X11/Xsession", "/etc/xprofile",
+			"/etc/gdm3/*/Default", "/etc/gdm/*/Default",
 		},
 		parse: parseShellBody,
 	},
@@ -180,6 +217,8 @@ type Module struct {
 
 	stdLibDirs    []string
 	stdLibDirsSet bool
+
+	homes []string // set at the start of Collect
 }
 
 // New constructs a confexec Module with default fallbacks.
@@ -213,6 +252,7 @@ func (m *Module) SiteClasses() []string {
 
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
+	m.homes = core.HomeDirs(m.resolve)
 	for _, s := range sites {
 		if err := m.collectSite(ctx, s, emit); err != nil {
 			errs = append(errs, err)
@@ -244,7 +284,18 @@ func (m *Module) collectSite(ctx context.Context, s site, emit func(core.Record)
 		return ctx.Err()
 	}
 	seen := map[string]struct{}{}
-	for _, pattern := range s.loci {
+	var patterns []string
+	for _, p := range s.loci {
+		rest, perHome := strings.CutPrefix(p, "/home/*/")
+		if !perHome {
+			patterns = append(patterns, p)
+			continue
+		}
+		for _, h := range m.homes {
+			patterns = append(patterns, filepath.Join(h, rest))
+		}
+	}
+	for _, pattern := range patterns {
 		matches, err := filepath.Glob(m.resolve(pattern))
 		if err != nil {
 			continue // bad pattern; skip
@@ -258,20 +309,18 @@ func (m *Module) collectSite(ctx context.Context, s site, emit func(core.Record)
 				continue
 			}
 			seen[real] = struct{}{}
-			info, err := os.Lstat(real)
+			info, err := core.StatLocus(real)
 			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
-			if info.Size() > m.opts.MaxFileSize {
-				continue
-			}
-			raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
-			if err != nil || len(raw) == 0 {
-				continue
-			}
 			logical := m.logicalize(real)
+			raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
+			if err != nil {
+				emit(m.errorRecord(s, logical, info, err))
+				continue
+			}
 			for _, e := range s.parse(raw, logical, m) {
-				if e.Target == "" {
+				if e.Target == "" || e.Bare && core.UnmanagedPayload(e.Exec, m.opts.Provenance, m.resolve) == "" {
 					continue
 				}
 				emit(m.recordFor(s, logical, info, e))
@@ -279,6 +328,25 @@ func (m *Module) collectSite(ctx context.Context, s site, emit func(core.Record)
 		}
 	}
 	return nil
+}
+
+func (m *Module) errorRecord(s site, logical string, info os.FileInfo, err error) core.Record {
+	code := "IO_ERROR"
+	switch {
+	case errors.Is(err, core.ErrFileTooLarge):
+		code = "SIZE_LIMIT"
+	case errors.Is(err, fs.ErrPermission):
+		code = "EACCES"
+	case errors.Is(err, fs.ErrNotExist):
+		code = "ENOENT"
+	}
+	rec := core.Record{
+		Module: m.Name(), SiteClass: s.class, MITRE: s.mitre, Locus: logical,
+		Errors: []core.RecordError{{Field: "content_sha256", Code: code, Msg: err.Error()}},
+	}
+	core.FillFileMeta(&rec, info)
+	rec.Signals = core.DedupSignals(m.baseSignals(info, logical))
+	return rec
 }
 
 func (m *Module) recordFor(s site, logical string, info os.FileInfo, e Edge) core.Record {
@@ -297,9 +365,15 @@ func (m *Module) recordFor(s site, logical string, info os.FileInfo, e Edge) cor
 		ExecTarget:        e.Target,
 		FullExecLine:      e.Snippet, // Tier-B behavioral scan over the full line
 	}
+	if e.Exec != "" {
+		rec.FullExecLine = e.Exec
+	}
 	core.FillFileMeta(&rec, info)
 	sigs := m.baseSignals(info, logical)
 	sigs = append(sigs, m.execTargetStatSignals(e.Target)...)
+	if s.class == "xinetd.d" && isShell(e.Target) {
+		sigs = append(sigs, core.SignalShellIndirect)
+	}
 	if strings.HasPrefix(e.Target, "/") {
 		if sum, ok := core.HashFileCapped(m.resolve(e.Target), m.opts.MaxFileSize); ok {
 			rec.ExecTargetSHA256 = sum

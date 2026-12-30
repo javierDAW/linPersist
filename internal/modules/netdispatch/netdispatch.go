@@ -25,7 +25,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"syscall"
 	"time"
 
@@ -44,6 +43,32 @@ var dispatcherDirs = []string{
 	"/etc/NetworkManager/dispatcher.d/pre-up.d",
 	"/etc/NetworkManager/dispatcher.d/pre-down.d",
 	"/etc/NetworkManager/dispatcher.d/no-wait.d",
+	"/usr/lib/NetworkManager/dispatcher.d",
+	"/usr/lib/NetworkManager/dispatcher.d/pre-up.d",
+	"/usr/lib/NetworkManager/dispatcher.d/pre-down.d",
+	"/usr/lib/NetworkManager/dispatcher.d/no-wait.d",
+	// networkd-dispatcher
+	"/etc/networkd-dispatcher/routable.d",
+	"/etc/networkd-dispatcher/degraded.d",
+	"/etc/networkd-dispatcher/carrier.d",
+	"/etc/networkd-dispatcher/no-carrier.d",
+	"/etc/networkd-dispatcher/dormant.d",
+	"/etc/networkd-dispatcher/configured.d",
+	"/etc/networkd-dispatcher/configuring.d",
+	"/etc/networkd-dispatcher/off.d",
+	"/usr/lib/networkd-dispatcher/routable.d",
+	"/usr/lib/networkd-dispatcher/degraded.d",
+	"/usr/lib/networkd-dispatcher/carrier.d",
+	"/usr/lib/networkd-dispatcher/no-carrier.d",
+	"/usr/lib/networkd-dispatcher/dormant.d",
+	"/usr/lib/networkd-dispatcher/configured.d",
+	"/usr/lib/networkd-dispatcher/configuring.d",
+	"/usr/lib/networkd-dispatcher/off.d",
+	// pppd
+	"/etc/ppp/ip-up.d",
+	"/etc/ppp/ip-down.d",
+	"/etc/ppp/ipv6-up.d",
+	"/etc/ppp/ipv6-down.d",
 	// dhclient
 	"/etc/dhcp/dhclient-enter-hooks.d",
 	"/etc/dhcp/dhclient-exit-hooks.d",
@@ -59,6 +84,14 @@ var dispatcherDirs = []string{
 var dispatcherFiles = []string{
 	"/etc/dhcpcd.enter.hook",
 	"/etc/dhcpcd.exit.hook",
+	"/etc/dhclient-enter-hooks",
+	"/etc/dhclient-exit-hooks",
+	"/etc/dhcp/dhclient-enter-hooks",
+	"/etc/dhcp/dhclient-exit-hooks",
+	"/etc/ppp/ip-up",
+	"/etc/ppp/ip-down",
+	"/etc/ppp/ip-up.local",
+	"/etc/ppp/ip-down.local",
 }
 
 // DefaultMaxFileSize bounds one dispatcher script. Real scripts are
@@ -163,12 +196,12 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -187,7 +220,7 @@ func (m *Module) collectFile(ctx context.Context, logical string, emit func(core
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -290,20 +323,6 @@ func (m *Module) baseSignals(info os.FileInfo) []string {
 		}
 	}
 	return out
-}
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func snippet(s string) string {

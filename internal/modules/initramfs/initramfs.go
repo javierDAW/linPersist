@@ -50,7 +50,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -207,15 +206,12 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 		// Only regular files are hooks. WalkDir uses lstat, so symlinks
 		// report as non-regular and are skipped (a symlinked hook is
 		// followed by its target's own record where it lives).
-		if !d.Type().IsRegular() {
-			return nil
-		}
 		name := d.Name()
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			return nil
 		}
-		info, ierr := d.Info()
-		if ierr != nil {
+		info, ierr := core.StatLocus(real)
+		if ierr != nil || !info.Mode().IsRegular() {
 			return nil
 		}
 		m.processFile(real, info, emit)
@@ -260,7 +256,10 @@ func (m *Module) processFile(real string, info os.FileInfo, emit func(core.Recor
 	// appends non_package_path when orphan; re-finalize signals after.
 	core.AnnotateExecTargetProvenance(&rec, m.opts.Provenance, rec.ExecTarget)
 	core.AnnotateLiveProcess(&rec, m.opts.LiveProcessSet, rec.ExecTarget)
-	rec.Signals = core.DedupSignals(rec.Signals)
+	// Scanned here rather than through FullExecLine: inside the initramfs
+	// /tmp is private to the boot image, so stock hooks source files from it
+	// and the temp-payload promotion would misfire.
+	rec.Signals = core.DedupSignals(append(rec.Signals, core.ScanBehavioral(string(raw))...))
 	emit(rec)
 }
 
@@ -299,25 +298,6 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 		}
 	}
 	return out
-}
-
-// skipName mirrors the convention every other module uses: hide
-// dotfiles, editor backups, and dpkg/rpm packaging leftovers. (A real
-// attacker payload is rarely a dotfile here; the cost of skipping them
-// is near-zero and matches dbus/profile/etc.)
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func snippet(s string) string {

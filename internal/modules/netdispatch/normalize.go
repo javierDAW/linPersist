@@ -1,9 +1,10 @@
 package netdispatch
 
 import (
-	"bufio"
 	"bytes"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // Normalize returns the canonical form of a network dispatcher
@@ -18,8 +19,7 @@ import (
 // the same content_norm_sha256.
 func Normalize(raw []byte) []byte {
 	var out bytes.Buffer
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), " \t")
 		if line == "" {

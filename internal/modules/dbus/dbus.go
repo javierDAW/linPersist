@@ -34,7 +34,6 @@
 package dbus
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -62,6 +61,9 @@ const (
 var systemServiceDirs = []string{
 	"/usr/share/dbus-1/system-services",
 	"/etc/dbus-1/system-services",
+	"/usr/local/share/dbus-1/system-services",
+	"/run/dbus-1/system-services",
+	"/usr/lib/dbus-1/system-services",
 }
 
 // sessionServiceDirs are the equivalent for the session bus. Per-
@@ -72,6 +74,7 @@ var systemServiceDirs = []string{
 var sessionServiceDirs = []string{
 	"/usr/share/dbus-1/services",
 	"/etc/dbus-1/services",
+	"/usr/local/share/dbus-1/services",
 }
 
 // DefaultMaxFileSize bounds one .service file. Real entries are
@@ -138,7 +141,11 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 			errs = append(errs, err)
 		}
 	}
-	for _, d := range sessionServiceDirs {
+	sessionDirs := append([]string(nil), sessionServiceDirs...)
+	for _, h := range append([]string{"/root"}, core.HomeDirs(m.resolve)...) {
+		sessionDirs = append(sessionDirs, filepath.Join(h, ".local/share/dbus-1/services"))
+	}
+	for _, d := range sessionDirs {
 		if err := m.walkDir(ctx, d, siteClassSession, emit); err != nil {
 			errs = append(errs, err)
 		}
@@ -174,7 +181,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir, siteClass string, emit
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if skipName(name) {
+		if core.IsPackagingLeftover(name) {
 			continue
 		}
 		if !strings.HasSuffix(name, ".service") {
@@ -182,7 +189,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir, siteClass string, emit
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -218,7 +225,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex([]byte(canon)),
 		ContentSnippet:    snippet(canon),
-		FullExecLine:      canon, // Tier-B behavioral scan over the Exec= line
+		FullExecLine:      parsed["Exec"],
 	}
 	core.FillFileMeta(&rec, info)
 	signals := m.baseSignals(info, logical)
@@ -308,8 +315,7 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 // ignored; dbus-daemon does the same.
 func parseService(raw []byte) map[string]string {
 	out := map[string]string{}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 256*1024)
+	sc := core.NewLineScanner(raw)
 	inSection := false
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -392,23 +398,6 @@ func extractExecArg0(s string) string {
 		}
 	}
 	return s
-}
-
-// skipName mirrors the convention every other module uses: hide
-// dotfiles, backup files, and dpkg/rpm leftovers.
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func isSystemPath(p string) bool {

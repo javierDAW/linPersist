@@ -14,6 +14,11 @@ import (
 // identity are "the same artifact across two collections";
 // content_norm_sha256 then distinguishes Δ (changed) from = (idem).
 //
+// Line-oriented modules (cron, sudoers, passwd, pam, authorized_keys...)
+// emit one record per line, so an identity holds a LIST of records. Within
+// it, records with equal content are matched first; what is left over is
+// paired as changed, and the surplus is added or removed.
+//
 // Hosts present in only one side are surfaced as a single
 // host-level row (HostsDisappeared / HostsAppeared) rather than
 // exploding into N per-record annotations. Container churn on a
@@ -41,10 +46,12 @@ func identityOf(r core.Record) recIdentity {
 
 // RecordPair couples a record's prev and curr versions, used for
 // the Δ (changed) annotation. By construction prev.identity ==
-// curr.identity but their content_norm_sha256 differ.
+// curr.identity. Reasons says what differs: "content", or, with equal
+// content, the state around it (see stateChanges).
 type RecordPair struct {
-	Prev core.Record
-	Curr core.Record
+	Prev    core.Record
+	Curr    core.Record
+	Reasons []string
 }
 
 // HostChange summarises a host-level appearance / disappearance.
@@ -62,7 +69,7 @@ type DiffSet struct {
 	// Per-record entries for hosts present in both sides.
 	Added   []core.Record // present in curr only
 	Removed []core.Record // present in prev only
-	Changed []RecordPair  // present in both, content_norm differs
+	Changed []RecordPair  // present in both, content or security state differs
 	// Records present in both sides with identical content_norm,
 	// kept as a count rather than a slice -- the analyst only
 	// needs the absolute number for context.
@@ -73,6 +80,10 @@ type DiffSet struct {
 	// per-record + / - entries that would otherwise saturate.
 	HostsDisappeared []HostChange
 	HostsAppeared    []HostChange
+
+	// Incomplete lists module runs that failed on either side. Records of
+	// that module may show as removed or added only because of it.
+	Incomplete []CollectionFailure
 
 	// Totals for the header line of each rendered query.
 	PrevTotal int
@@ -97,8 +108,9 @@ type DiffSet struct {
 // so that two runs with identical inputs produce byte-identical
 // rendered output.
 func ComputeDiff(prev, curr []core.Record) DiffSet {
-	prevHosts := hostsIn(prev)
-	currHosts := hostsIn(curr)
+	prevHosts, currHosts := hostsIn(prev), hostsIn(curr)
+	prev, prevFails := splitCollection(prev)
+	curr, currFails := splitCollection(curr)
 
 	// Hosts present in only one side -> host-level rows.
 	disappeared := setMinus(prevHosts, currHosts)
@@ -109,26 +121,27 @@ func ComputeDiff(prev, curr []core.Record) DiffSet {
 	currIdx := indexByIdentity(curr, appeared)
 
 	var ds DiffSet
+	seen := map[CollectionFailure]bool{}
+	for _, c := range append(prevFails, currFails...) {
+		if !seen[c] { // the same module usually fails on both sides
+			seen[c] = true
+			ds.Incomplete = append(ds.Incomplete, c)
+		}
+	}
 	ds.PrevTotal = len(prev)
 	ds.CurrTotal = len(curr)
 
-	// Walk curr first: classify into Added / Changed / Unchanged.
-	for id, currR := range currIdx {
-		prevR, ok := prevIdx[id]
-		if !ok {
-			ds.Added = append(ds.Added, currR)
-			continue
-		}
-		if prevR.ContentNormSHA256 != currR.ContentNormSHA256 {
-			ds.Changed = append(ds.Changed, RecordPair{Prev: prevR, Curr: currR})
-		} else {
-			ds.UnchangedCount++
-		}
+	for id, currRecs := range currIdx {
+		added, removed, changed, same := matchIdentity(prevIdx[id], currRecs)
+		ds.Added = append(ds.Added, added...)
+		ds.Removed = append(ds.Removed, removed...)
+		ds.Changed = append(ds.Changed, changed...)
+		ds.UnchangedCount += same
 		delete(prevIdx, id)
 	}
 	// Anything left in prevIdx exists only in prev -> Removed.
-	for _, prevR := range prevIdx {
-		ds.Removed = append(ds.Removed, prevR)
+	for _, prevRecs := range prevIdx {
+		ds.Removed = append(ds.Removed, prevRecs...)
 	}
 
 	ds.HostsDisappeared = hostChanges(prev, disappeared)
@@ -169,20 +182,86 @@ func setMinus(a, b map[string]struct{}) map[string]struct{} {
 // indexByIdentity builds an identity -> record map for records
 // whose host_id is NOT in excludeHosts. The exclusion lets us
 // skip records of hosts handled at the host-level.
-func indexByIdentity(records []core.Record, excludeHosts map[string]struct{}) map[recIdentity]core.Record {
-	out := make(map[recIdentity]core.Record, len(records))
+func indexByIdentity(records []core.Record, excludeHosts map[string]struct{}) map[recIdentity][]core.Record {
+	out := make(map[recIdentity][]core.Record, len(records))
 	for _, r := range records {
 		if _, skip := excludeHosts[r.HostID]; skip {
 			continue
 		}
-		// In the rare case the same (host, module, site_class,
-		// locus) appears twice in one collection (it shouldn't,
-		// per the agent's contract, but a load from a malformed
-		// merge could produce it), last-write-wins is the
-		// least-surprising semantics.
-		out[identityOf(r)] = r
+		id := identityOf(r)
+		out[id] = append(out[id], r)
 	}
 	return out
+}
+
+// matchIdentity compares the records of one identity across the two sides.
+func matchIdentity(prev, curr []core.Record) (added, removed []core.Record, changed []RecordPair, same int) {
+	sortRecords(prev)
+	sortRecords(curr)
+	byContent := map[string][]core.Record{}
+	for _, p := range prev {
+		byContent[p.ContentNormSHA256] = append(byContent[p.ContentNormSHA256], p)
+	}
+	for _, c := range curr {
+		q := byContent[c.ContentNormSHA256]
+		if len(q) == 0 {
+			added = append(added, c)
+			continue
+		}
+		byContent[c.ContentNormSHA256] = q[1:]
+		if why := stateChanges(q[0], c); len(why) > 0 {
+			changed = append(changed, RecordPair{Prev: q[0], Curr: c, Reasons: why})
+		} else {
+			same++
+		}
+	}
+	for _, p := range prev {
+		if q := byContent[p.ContentNormSHA256]; len(q) > 0 {
+			removed = append(removed, q[0])
+			byContent[p.ContentNormSHA256] = q[1:]
+		}
+	}
+	for len(added) > 0 && len(removed) > 0 {
+		changed = append(changed, RecordPair{Prev: removed[0], Curr: added[0], Reasons: []string{"content"}})
+		added, removed = added[1:], removed[1:]
+	}
+	return added, removed, changed, same
+}
+
+// volatileSignals change with the clock or the process table, not with the
+// artifact, so they never make a record "changed".
+var volatileSignals = map[string]bool{
+	core.SignalRecentMtime7d: true, core.SignalRecentMtime30d: true,
+	core.SignalRecentCtime7d: true, core.SignalRecentCtime30d: true,
+	core.SignalRecentTargetMtime7d: true, core.SignalLiveProcessAttached: true,
+}
+
+// stateChanges lists what differs between two records with equal content:
+// the payload behind an untouched crontab line was swapped, a package file
+// no longer verifies, a file became writable...
+func stateChanges(prev, curr core.Record) []string {
+	var why []string
+	if prev.ExecTargetSHA256 != "" && curr.ExecTargetSHA256 != "" && prev.ExecTargetSHA256 != curr.ExecTargetSHA256 {
+		why = append(why, "exec_target content")
+	}
+	if prev.Mode != curr.Mode {
+		why = append(why, "mode")
+	}
+	if prev.OwnerUID != nil && curr.OwnerUID != nil && *prev.OwnerUID != *curr.OwnerUID {
+		why = append(why, "owner")
+	}
+	had, has := sigSet(prev.Signals), sigSet(curr.Signals)
+	for _, s := range curr.Signals {
+		if _, ok := had[s]; !ok && !volatileSignals[s] {
+			why = append(why, "+"+s)
+		}
+	}
+	for _, s := range prev.Signals {
+		if _, ok := has[s]; !ok && !volatileSignals[s] {
+			why = append(why, "-"+s)
+		}
+	}
+	return why
 }
 
 // hostChanges counts records per host for hosts in the change set.
@@ -217,7 +296,7 @@ func hostChanges(records []core.Record, hosts map[string]struct{}) []HostChange 
 // sortRecords orders a record slice deterministically by
 // (host_id, module, site_class, locus, content_norm_sha256).
 func sortRecords(rs []core.Record) {
-	sort.Slice(rs, func(i, j int) bool {
+	sort.SliceStable(rs, func(i, j int) bool {
 		a, b := rs[i], rs[j]
 		if a.HostID != b.HostID {
 			return a.HostID < b.HostID
@@ -239,7 +318,7 @@ func sortRecords(rs []core.Record) {
 // identity, mirroring the per-record sort order so the rendered
 // output reads consistently.
 func sortPairs(ps []RecordPair) {
-	sort.Slice(ps, func(i, j int) bool {
+	sort.SliceStable(ps, func(i, j int) bool {
 		a, b := ps[i].Curr, ps[j].Curr
 		if a.HostID != b.HostID {
 			return a.HostID < b.HostID
@@ -250,7 +329,10 @@ func sortPairs(ps []RecordPair) {
 		if a.SiteClass != b.SiteClass {
 			return a.SiteClass < b.SiteClass
 		}
-		return a.Locus < b.Locus
+		if a.Locus != b.Locus {
+			return a.Locus < b.Locus
+		}
+		return a.ContentNormSHA256 < b.ContentNormSHA256
 	})
 }
 

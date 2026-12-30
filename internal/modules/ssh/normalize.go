@@ -33,6 +33,8 @@ var knownKeytypes = map[string]struct{}{
 	"ecdsa-sha2-nistp521":                {},
 	"sk-ssh-ed25519@openssh.com":         {},
 	"sk-ecdsa-sha2-nistp256@openssh.com": {},
+
+	"webauthn-sk-ecdsa-sha2-nistp256@openssh.com": {},
 }
 
 // parsedAuthKey is the structured view of one non-blank,
@@ -75,6 +77,10 @@ func findEndOfOptions(s string) int {
 	inQ := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if c == '\\' && i+1 < len(s) && s[i+1] == '"' {
+			i++ // sshd honors \" inside a quoted value
+			continue
+		}
 		if c == '"' {
 			inQ = !inQ
 			continue
@@ -89,10 +95,9 @@ func findEndOfOptions(s string) int {
 // parseAuthKeyLine parses one source line. Returns (parsed, true) on
 // a well-formed key line, (zero, false) on blanks, comment-only
 // lines, malformed lines, or lines whose blob fails base64 decode.
-// Malformed lines are silently dropped by callers in v0.1.0; an
-// explicit envelope-with-errors record may be added later.
+// Callers report malformed lines with a PARSE_ERROR envelope.
 func parseAuthKeyLine(rawLine string) (parsedAuthKey, bool) {
-	line := strings.TrimRight(rawLine, " \t\r")
+	line := strings.Trim(rawLine, " \t\r") // sshd skips leading blanks
 	if line == "" {
 		return parsedAuthKey{}, false
 	}
@@ -175,6 +180,11 @@ func splitOptionsComma(s string) []string {
 	inQ := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if c == '\\' && i+1 < len(s) && s[i+1] == '"' {
+			buf.WriteString(`\"`)
+			i++
+			continue
+		}
 		if c == '"' {
 			buf.WriteByte(c)
 			inQ = !inQ
@@ -211,7 +221,7 @@ func extractForcedCommand(canonOpts string) string {
 		}
 		val := opt[len(key):]
 		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-			val = val[1 : len(val)-1]
+			val = strings.ReplaceAll(val[1:len(val)-1], `\"`, `"`)
 		}
 		return val
 	}

@@ -1,9 +1,10 @@
 package polkit
 
 import (
-	"bufio"
 	"bytes"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // Normalize returns the canonical form of a polkit JS rules file.
@@ -129,8 +130,7 @@ func stripJSComments(in []byte) []byte {
 // trailing whitespace per remaining line.
 func collapseBlankLines(in []byte) []byte {
 	var out bytes.Buffer
-	sc := bufio.NewScanner(bytes.NewReader(in))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(in)
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), " \t")
 		if line == "" {

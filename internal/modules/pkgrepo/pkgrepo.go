@@ -25,6 +25,7 @@ package pkgrepo
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -143,15 +144,26 @@ func (m *Module) walk(ctx context.Context, loci []string, siteClass string, pars
 				continue
 			}
 			seen[real] = struct{}{}
-			info, err := os.Lstat(real)
-			if err != nil || !info.Mode().IsRegular() || info.Size() > m.opts.MaxFileSize {
-				continue
-			}
-			raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
-			if err != nil || len(raw) == 0 {
+			info, err := core.StatLocus(real)
+			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
 			logical := m.logicalize(real)
+			raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
+			if err != nil {
+				rec := m.recordFor(siteClass, logical, info, repoEntry{})
+				rec.ContentSHA256, rec.ContentNormSHA256 = "", ""
+				code := "IO_ERROR"
+				switch {
+				case errors.Is(err, core.ErrFileTooLarge):
+					code = "SIZE_LIMIT"
+				case errors.Is(err, fs.ErrPermission):
+					code = "EACCES"
+				}
+				rec.Errors = []core.RecordError{{Field: "content_sha256", Code: code, Msg: err.Error()}}
+				emit(rec)
+				continue
+			}
 			for _, e := range parse(raw) {
 				if len(e.signals) == 0 {
 					continue // clean repo entry -> no record (zero FP)

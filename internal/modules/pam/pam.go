@@ -14,7 +14,6 @@
 package pam
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -78,8 +77,10 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	if err := m.collectPamConf(ctx, "/etc/pam.conf", emit); err != nil {
 		errs = append(errs, err)
 	}
-	if err := m.collectPamD(ctx, "/etc/pam.d", emit); err != nil {
-		errs = append(errs, err)
+	for _, dir := range core.DistinctDirs(m.resolve, []string{"/etc/pam.d", "/usr/lib/pam.d"}) {
+		if err := m.collectPamD(ctx, dir, emit); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -96,13 +97,11 @@ func (m *Module) collectPamConf(ctx context.Context, logical string, emit func(c
 	if err != nil || raw == nil {
 		return err
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
+	for _, line := range logicalLines(raw) {
 		if ctx.Err() != nil {
 			return nil
 		}
-		pr, ok := parsePamConfLine(sc.Text())
+		pr, ok := parsePamConfLine(line)
 		if !ok {
 			continue
 		}
@@ -128,12 +127,12 @@ func (m *Module) collectPamD(ctx context.Context, logicalDir string, emit func(c
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipDirEntry(name) {
+		if core.SkipDirEntry(name) || strings.HasSuffix(name, ".bak") {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -162,13 +161,11 @@ func (m *Module) processPamDFile(ctx context.Context, logical, real string, info
 	if len(raw) == 0 {
 		return
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
+	for _, line := range logicalLines(raw) {
 		if ctx.Err() != nil {
 			return
 		}
-		pr, ok := parsePamDLine(sc.Text())
+		pr, ok := parsePamDLine(line)
 		if !ok {
 			continue
 		}
@@ -183,7 +180,7 @@ func (m *Module) readFile(ctx context.Context, logical string, emit func(core.Re
 		return nil, nil, ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil, nil
@@ -221,18 +218,56 @@ func (m *Module) recordFromRule(logical string, info os.FileInfo, pr pamRule) co
 		ContentSHA256:     core.HashHexString(pr.raw),
 		ContentNormSHA256: core.HashHexString(pr.canon),
 		ContentSnippet:    snippet(pr.canon),
-		ExecTarget:        pr.module,
+		ExecTarget:        m.resolveModule(pr),
+	}
+	target := rec.ExecTarget
+	if cmd := helperCommand(pr); len(cmd) > 0 {
+		// pam_exec.so is packaged and trusted; what it runs may not be.
+		target = cmd[0]
+		rec.ExecTarget = target
+		rec.FullExecLine = strings.Join(cmd, " ")
 	}
 	core.FillFileMeta(&rec, info)
 	signals := m.baseSignals(info, logical)
-	signals = append(signals, m.execTargetSignals(pr.module)...)
-	if m.targetMtimeRecent(pr.module) {
+	signals = append(signals, m.execTargetSignals(target)...)
+	if m.targetMtimeRecent(target) {
 		signals = append(signals, core.SignalRecentTargetMtime7d)
 	}
+	signals = append(signals, core.VerifyTarget(m.opts.Provenance, target)...)
 	rec.Signals = core.DedupSignals(signals)
 	core.AnnotateExecTargetProvenance(&rec, m.opts.Provenance, rec.ExecTarget)
 	core.AnnotateLiveProcess(&rec, m.opts.LiveProcessSet, rec.ExecTarget)
 	return rec
+}
+
+// moduleDirs are the directories libpam searches for a module named without
+// a leading slash. Multiarch layouts need the glob.
+var moduleDirs = []string{
+	"/usr/lib/*/security", "/lib/*/security",
+	"/usr/lib64/security", "/lib64/security",
+	"/usr/lib/security", "/lib/security",
+}
+
+// resolveModule returns the path of the module a rule loads, or the name as
+// written when it cannot be found. Resolving it is what lets provenance see
+// a planted pam_x.so in the regular module directory, or a backdoored
+// pam_unix.so. libpam prepends its directory to ANY relative name, so
+// "../../../tmp/x.so" escapes it.
+func (m *Module) resolveModule(pr pamRule) string {
+	if pr.include || strings.HasPrefix(pr.module, "/") || !strings.HasSuffix(pr.module, ".so") {
+		return pr.module
+	}
+	for _, pat := range moduleDirs {
+		dirs, _ := filepath.Glob(m.resolve(pat))
+		for _, d := range dirs {
+			logicalDir := "/" + strings.TrimPrefix(strings.TrimPrefix(d, m.opts.Root), "/")
+			p := filepath.Join(logicalDir, pr.module)
+			if _, err := os.Stat(m.resolve(p)); err == nil || core.UnderTmp(p) {
+				return p
+			}
+		}
+	}
+	return pr.module
 }
 
 func (m *Module) envelopeRecord(logical string, info os.FileInfo, errs []core.RecordError) core.Record {
@@ -305,21 +340,6 @@ func (m *Module) targetMtimeRecent(target string) bool {
 func isSystemPath(p string) bool {
 	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
 		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func skipDirEntry(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
 			return true
 		}
 	}

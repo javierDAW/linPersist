@@ -94,24 +94,11 @@ func TestGoSQLEquivalence_RowCounts(t *testing.T) {
 	for i, block := range blocks[:12] {
 		i, block := i, block
 		t.Run(fmt.Sprintf("Q%d", i+1), func(t *testing.T) {
-			if reason, ok := sqlSkip[i+1]; ok {
-				t.Skipf("Q%d skipped: %s", i+1, reason)
-			}
 			sqlRows, err := runDuckDBCount(bin, preamble+block)
 			if err != nil {
 				t.Fatalf("duckdb Q%d: %v", i+1, err)
 			}
 			goRows := goRowCount(t, reportBin, ndjsonPath, i+1)
-			baseline, hasBaseline := baselineDrift[i+1]
-			if hasBaseline {
-				// Known divergence: assert it has not changed shape.
-				if sqlRows != baseline.sql || goRows != baseline.goV {
-					t.Errorf("Q%d divergence changed: sql=%d go=%d (baseline sql=%d go=%d). "+
-						"Either Go or SQL was edited — investigate and update baselineDrift.",
-						i+1, sqlRows, goRows, baseline.sql, baseline.goV)
-				}
-				return
-			}
 			if sqlRows != goRows {
 				t.Errorf("Q%d unexpected row count drift: sql=%d go=%d", i+1, sqlRows, goRows)
 			}
@@ -119,78 +106,30 @@ func TestGoSQLEquivalence_RowCounts(t *testing.T) {
 	}
 }
 
-// sqlSkip documents queries that fail to parse against the synthetic
-// fixture for reasons unrelated to Go↔SQL equivalence. Each entry has
-// a TODO that should be removed as the underlying gap is fixed.
-var sqlSkip = map[int]string{
-	2: "stack_demo.sql:Q2 emits a DuckDB Parser Error at the SELECT level on this fixture; needs investigation in v0.4.0 (likely a struct-binder mismatch with HostMeta tags)",
-}
-
-// baselineDrift documents the SQL-vs-Go row count differences observed
-// on the synthetic fixture at the time this harness was introduced.
-// Entries here are NOT proof the two paths are correct — they are an
-// honest record of where stack_demo.sql and stats.go disagree today.
-// The test asserts the divergence shape has not changed, so a future
-// edit to either side that closes (or worsens) a gap fails loudly. As
-// each Qn is brought to true equivalence, delete its baseline entry.
-var baselineDrift = map[int]struct{ sql, goV int }{
-	// Q1 sql=0 go=4: SQL has additional filters the Go computeQ1 does
-	// not apply. Investigate when the fixture grows or in v0.4.0.
-	1: {sql: 0, goV: 4},
-	// Q3 sql=4 go=1: SQL counts grouped rows; Go applies the
-	// singleton HAVING-equivalent filter.
-	3: {sql: 4, goV: 1},
-	// Q4 sql=1 go=3: SQL filters more aggressively on detection
-	// criteria the Go path counts separately.
-	4: {sql: 1, goV: 3},
-	// Q5 sql=3 go=6: SQL groups by signal-only; Go groups by
-	// (module, signal) producing more rows.
-	5: {sql: 3, goV: 6},
-	// Q6 sql=6 go=1: SQL stacks exec_target_sha256 hosts at the record
-	// level; the Go computeQ6 aggregates by exec_target AND, since the
-	// v0.5.x worm/baseline-noise cut (commit 39e999d), applies the
-	// q6Suspicious filter (only non_package/orphan/tmp exec_targets
-	// stack), which the synthetic fixture satisfies for just one target.
-	// The demo SQL was intentionally not tightened to match.
-	6: {sql: 6, goV: 1},
-	// Q7 sql=0 go=3: SQL Q7 requires loci-bearing detection rules
-	// that the synthetic fixture does not satisfy; Go emits 3 rows
-	// because its detection matcher fires on signal presence.
-	7: {sql: 0, goV: 3},
-	// Q8 sql=3 go=0: SQL counts records-with-recent_mtime per (host,
-	// module); Go applies a concentration threshold the fixture does
-	// not cross.
-	8: {sql: 3, goV: 0},
-	// Q9 sql=0 go=3: SQL gates on signals_any:[exec_target_orphan];
-	// Go's computeQ9 surfaces all exec_target in tmp-class dirs
-	// whether orphan or not.
-	9: {sql: 0, goV: 3},
-	// Q10 sql=3 go=6: SQL groups by (host, module) for hosts with
-	// recent_mtime; Go's computeQ10 returns one row per host (6) for
-	// collection-health purposes.
-	10: {sql: 3, goV: 6},
-	// Q11 sql=6 go=1: SQL emits one row per orphan-outside-tmp record;
-	// Go aggregates by exec_target and emits one row per target.
-	11: {sql: 6, goV: 1},
-	// Q12 sql=1 go=0: the v0.5.x baseline-noise cut (commit 39e999d) added
-	// the q12Suspicious filter (a campaign arm must carry
-	// non_package/orphan/tmp to count); the synthetic fixture's basename
-	// cluster is benign, so Go emits 0 while the un-tightened demo SQL
-	// still emits 1. Divergence is intentional, same as Q6.
-	12: {sql: 1, goV: 0},
-}
-
 // splitSQLBlocks splits stack_demo.sql by the canonical separator. The
 // trailing separators of empty blocks are dropped.
+//
+// Only a line that is exactly the separator counts. Splitting on the bare
+// text also matched its mention in the file's header comment, which shifted
+// every block by one: the gate compared SQL Q(n-1) with Go Qn, and the
+// mismatches were recorded as a drift baseline.
 func splitSQLBlocks(s string) []string {
-	parts := strings.Split(s, "--- query separator ---")
 	var out []string
-	for _, p := range parts {
-		if strings.TrimSpace(p) == "" {
+	var cur strings.Builder
+	flush := func() {
+		if strings.TrimSpace(cur.String()) != "" {
+			out = append(out, cur.String())
+		}
+		cur.Reset()
+	}
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimSpace(line) == "--- query separator ---" {
+			flush()
 			continue
 		}
-		out = append(out, p)
+		cur.WriteString(line + "\n")
 	}
+	flush()
 	return out
 }
 

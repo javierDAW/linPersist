@@ -96,7 +96,9 @@ func readMachineID() string {
 			continue
 		}
 		id := strings.TrimSpace(string(b))
-		if id != "" {
+		// "uninitialized" is what systemd leaves in golden images before
+		// the first boot; using it would merge every such host into one.
+		if id != "" && id != "uninitialized" {
 			return id
 		}
 	}

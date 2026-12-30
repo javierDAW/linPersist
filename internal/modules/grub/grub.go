@@ -112,8 +112,16 @@ func (m *Module) SiteClasses() []string {
 // records.
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
-	if err := m.collectDefaultGrub(ctx, emit); err != nil {
-		errs = append(errs, err)
+	files := []string{grubDefaultFile}
+	// Debian sources /etc/default/grub.d/*.cfg after the main file.
+	hits, _ := filepath.Glob(m.resolve(grubDefaultFile + ".d/*.cfg"))
+	for _, h := range hits {
+		files = append(files, filepath.Join(grubDefaultFile+".d", filepath.Base(h)))
+	}
+	for _, f := range files {
+		if err := m.collectDefaultGrub(ctx, f, emit); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if err := m.collectGrubD(ctx, emit); err != nil {
 		errs = append(errs, err)
@@ -130,13 +138,12 @@ func (m *Module) resolve(logical string) string {
 
 // collectDefaultGrub reads /etc/default/grub and emits one record
 // per KEY=VALUE assignment (or per non-recognized non-comment line).
-func (m *Module) collectDefaultGrub(ctx context.Context, emit func(core.Record)) error {
+func (m *Module) collectDefaultGrub(ctx context.Context, logical string, emit func(core.Record)) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	logical := grubDefaultFile
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -235,12 +242,12 @@ func (m *Module) collectGrubD(ctx context.Context, emit func(core.Record)) error
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -281,6 +288,7 @@ func (m *Module) processDropin(ctx context.Context, logical, real string, info o
 	// The grub.d script itself is the persistence target. grub-mkconfig
 	// runs it at grub.cfg generation time as the user invoking it
 	// (typically root).
+	rec.FullExecLine = string(canon)
 	rec.ExecTarget = logical
 	rec.ExecTargetSHA256 = rec.ContentSHA256
 	core.AnnotateExecTargetProvenance(&rec, m.opts.Provenance, rec.ExecTarget)
@@ -361,20 +369,6 @@ func (m *Module) targetExists(target string) bool {
 func isInterpreterInTmp(target string) bool {
 	for _, p := range core.TmpDirs {
 		if strings.HasPrefix(target, p) {
-			return true
-		}
-	}
-	return false
-}
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
 			return true
 		}
 	}

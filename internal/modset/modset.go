@@ -27,6 +27,7 @@ import (
 	"github.com/jarmidaw/linpersist/internal/modules/ldso"
 	"github.com/jarmidaw/linpersist/internal/modules/linger"
 	"github.com/jarmidaw/linpersist/internal/modules/motd"
+	"github.com/jarmidaw/linpersist/internal/modules/mounts"
 	"github.com/jarmidaw/linpersist/internal/modules/netdispatch"
 	"github.com/jarmidaw/linpersist/internal/modules/pam"
 	"github.com/jarmidaw/linpersist/internal/modules/passwd"
@@ -72,6 +73,7 @@ func All(prov core.Provenance, liveProcs core.LiveProcessSet) []core.Module {
 		ldso.New(ldso.Options{Provenance: prov, LiveProcessSet: liveProcs}),
 		linger.New(linger.Options{}),
 		motd.New(motd.Options{Provenance: prov, LiveProcessSet: liveProcs}),
+		mounts.New(mounts.Options{}),
 		netdispatch.New(netdispatch.Options{Provenance: prov, LiveProcessSet: liveProcs}),
 		pam.New(pam.Options{Provenance: prov, LiveProcessSet: liveProcs}),
 		passwd.New(passwd.Options{Provenance: prov, LiveProcessSet: liveProcs}),

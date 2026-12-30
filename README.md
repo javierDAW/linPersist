@@ -33,7 +33,7 @@ linpersist does one job and one job only: makes that question
 cheap to ask, against any size of Linux fleet, with persistence
 coverage broad enough to catch the modern repertoire.
 
-- **Coverage**: 30 module families across 63 persistence
+- **Coverage**: 31 module families across 66 persistence
   site_classes — cron, systemd units/timers/sysusers/tmpfiles/
   linger, ssh authorized_keys, sshd_config, sudoers, PAM,
   `/etc/passwd`, `/etc/shadow`, `ld.so.preload`, modprobe.d,
@@ -47,7 +47,7 @@ coverage broad enough to catch the modern repertoire.
   record. Two semantically-equivalent inputs across hosts produce
   the same hash. The whole hunt model collapses to "show me the
   hashes nobody else has".
-- **Detections as data**: 60 detection rules in a single YAML file
+- **Detections as data**: 70 detection rules in a single YAML file
   that both the report binary and the SQL companion consume. A
   release gate fails the build if the two drift. Rules gate on a
   co-indicator (non-package / orphan / tmp / tamper / freshness) so
@@ -75,7 +75,7 @@ it with `--output`. The agent collects; the backend decides.
 ```sh
 # 1. Clone and build.
 git clone https://github.com/javierDAW/linPersist.git
-cd linpersist
+cd linPersist
 make build-all      # cross-compiles for linux/{amd64,arm64,386,armv7}
 
 # 2. Run the agent on one host (your own laptop will do).
@@ -437,7 +437,8 @@ Full field reference at
 | Containers | `k8sstatic` | kubelet static-pod manifests (`/etc/kubernetes/manifests/`) | T1543.005 |
 | Webshell | `webroot` | server-executable files under `/var/www`, `/srv/www`, docroots | T1505.003 |
 | Supply chain | `pkgrepo` | apt/yum repo trust + origin (`sources.list*`, `*.repo`) | T1195.001 |
-| Config-exec (generalized) | `confexec` | mail aliases, incron, logrotate, nsswitch, `environment.d`, `Xsession.d`, dpkg maintainer-scripts, `php.ini`, apt/pkg hooks, sudo plugins, git `core.hooksPath` | T1546, T1574, T1556 |
+| Config-exec (generalized) | `confexec` | mail aliases, incron, logrotate, nsswitch, `environment.d`, `Xsession.d`, dpkg maintainer-scripts, `php.ini`, apt/pkg hooks, sudo plugins, git `core.hooksPath`, systemd `DefaultEnvironment`, xinetd/inetd | T1546, T1574, T1556 |
+| Hiding mounts | `mounts` | mounts over a persistence directory or over `/proc/<pid>` | T1564.013 |
 
 For the authoritative per-site_class status, loci list, and notes,
 see [`matrix.yaml`](matrix.yaml). The build fails if that file
@@ -453,7 +454,7 @@ drifts from the modules the code registers (`make audit`).
 | Footprint | one static 10 MB binary, no daemon | 50+ MB, daemon | server + client agents | thousands of shell helpers |
 | Decisions on host | none (zero classification) | thresholds + scheduled packs | rule-based | none |
 | Detection rules | declarative YAML, generator-synced with SQL companion | SQL packs | VQL | n/a |
-| Persistence coverage | 63 site_classes, ~80% of MITRE Linux Persistence | broad but shallow on persistence | broad on persistence via VQL artifact library | persistence is one collection among many |
+| Persistence coverage | 66 site_classes, ~80% of MITRE Linux Persistence | broad but shallow on persistence | broad on persistence via VQL artifact library | persistence is one collection among many |
 
 linpersist is intentionally a small, sharp tool. It does the
 persistence stage of the hunt and stops there. Pair it with what
@@ -490,7 +491,7 @@ silent drift that bite multi-source projects.
 | [`docs/modules/`](docs/modules) | Optional deep-dives on individual collectors (linger, systemd, sysusers, tmpfiles). |
 | [`docs/adr/`](docs/adr) | Seventeen Architecture Decision Records. Start at ADR-0001 if you want the whole story; or jump to the latest if you're picking up. |
 | [`matrix.yaml`](matrix.yaml) | Source of truth for MITRE × site_class coverage. |
-| [`internal/detections/detections.yaml`](internal/detections/detections.yaml) | The 58 Q7 detection rules in declarative YAML. |
+| [`internal/detections/detections.yaml`](internal/detections/detections.yaml) | The 70 Q7 detection rules in declarative YAML. |
 | [`internal/core/signals_catalog.go`](internal/core/signals_catalog.go) | Canonical signals catalog with per-signal `EmittedBy`. |
 | [`tools/stack_demo.sql`](tools/stack_demo.sql) | The twelve queries in executable DuckDB form. |
 

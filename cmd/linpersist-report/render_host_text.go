@@ -50,6 +50,10 @@ func renderHostText(out io.Writer, d *HostDossier, title string, color bool) err
 	fmt.Fprintln(out)
 	fmt.Fprintln(out)
 
+	for _, c := range d.CollectionFailures {
+		fprintfSafe(out, "  ⚠ module %s did not finish (%s): its findings are missing or partial\n", c.Module, c.Code)
+	}
+
 	// --- Host header -------------------------------------------------
 	textSection(out, a, "Host")
 	if d.Host.Hostname != "" {

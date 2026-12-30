@@ -21,11 +21,27 @@
   </div>
   {{if .Report.Overview.DegradedHosts}}
   <div class="banner-warn">
-    ⚠ coverage degraded on <b>{{len .Report.Overview.DegradedHosts}}</b> host(s): no package manager detected —
-    the provenance gate (<code>non_package_path</code> / <code>package_file_tampered</code>) did NOT run on them, so
+    ⚠ coverage degraded on <b>{{len .Report.Overview.DegradedHosts}}</b> host(s): the package-ownership oracle was not authoritative —
+    <code>non_package_path</code> / <code>package_file_tampered</code> are unreliable on them, so
     absence of findings is <b>not</b> proof of clean. Treat these as <b>higher</b> priority for manual review + EDR pairing, not lower (ADR-0017).
     <details><summary>affected hosts</summary>
-      <ul>{{range .Report.Overview.DegradedHosts}}<li>{{.Host}} <span class="muted">(os_id={{if .OSID}}{{.OSID}}{{else}}&lt;unknown&gt;{{end}})</span></li>{{end}}</ul>
+      <ul>{{range .Report.Overview.DegradedHosts}}<li>{{.Host}} <span class="muted">(os_id={{if .OSID}}{{.OSID}}{{else}}&lt;unknown&gt;{{end}}) — {{.Reason}}</span></li>{{end}}</ul>
+    </details>
+  </div>
+  {{end}}
+  {{if .Report.Overview.AbsentHosts}}
+  <div class="banner-warn">
+    ⚠ <b>{{len .Report.Overview.AbsentHosts}}</b> expected host(s) produced <b>zero records</b>: a silently-failed or never-ran agent reads as "clean".
+    <details><summary>absent hosts</summary>
+      <ul>{{range .Report.Overview.AbsentHosts}}<li>{{.}}</li>{{end}}</ul>
+    </details>
+  </div>
+  {{end}}
+  {{if .Report.Overview.CollectionFailures}}
+  <div class="banner-warn">
+    ⚠ <b>{{len .Report.Overview.CollectionFailures}}</b> module run(s) did not finish: their findings are missing or partial, so those hosts are <b>not</b> fully covered.
+    <details><summary>failed modules</summary>
+      <ul>{{range .Report.Overview.CollectionFailures}}<li>{{.Host}} · <code>{{.Module}}</code> · {{.Code}} <span class="muted">{{.Msg}}</span></li>{{end}}</ul>
     </details>
   </div>
   {{end}}
@@ -532,6 +548,7 @@
         </tbody>
       </table>
     </div>
+    {{if .Report.Q11Omitted}}<p class="hint">{{.Report.Q11Omitted}} more target(s), all on as many or more hosts, not shown.</p>{{end}}
   </section>
 
   {{/* ========== Q12 ========== */}}

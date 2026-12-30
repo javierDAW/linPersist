@@ -19,6 +19,8 @@ package pam
 
 import (
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // tokenizePAM splits a PAM line on whitespace, treating [bracket]
@@ -121,4 +123,40 @@ func parsePamConfLine(rawLine string) (pamRule, bool) {
 		canon:  canon,
 		module: toks[3],
 	}, true
+}
+
+// logicalLines joins backslash-continued lines, as libpam does.
+func logicalLines(raw []byte) []string {
+	var out []string
+	sc := core.NewLineScanner(raw)
+	for sc.Scan() {
+		line := sc.Text()
+		for !isLeadingComment(line) && strings.HasSuffix(line, "\\") && sc.Scan() {
+			line = line[:len(line)-1] + " " + sc.Text()
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// helperCommand returns the command line behind modules that run a program
+// or script named in their arguments: pam_exec.so and pam_python.so.
+func helperCommand(pr pamRule) []string {
+	base := pr.module[strings.LastIndexByte(pr.module, '/')+1:]
+	if pr.include || base != "pam_exec.so" && base != "pam_python.so" {
+		return nil
+	}
+	toks := tokenizePAM(pr.canon)
+	for i, t := range toks {
+		if t == pr.module {
+			toks = toks[i+1:]
+			break
+		}
+	}
+	for i, t := range toks {
+		if strings.HasPrefix(t, "/") {
+			return toks[i:] // everything before it is an option of the module
+		}
+	}
+	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -246,55 +247,25 @@ func TestNormalizeRule_EmptyInput(t *testing.T) {
 	}
 }
 
-// --- extractAssignmentValue tests ---
+// --- ruleCommands tests ---
 
-func TestExtractAssignmentValue_Run(t *testing.T) {
-	rule := `KERNEL=="a", RUN+="/usr/local/bin/foo --arg"`
-	v, ok := extractAssignmentValue(rule, "RUN")
-	if !ok {
-		t.Fatalf("expected hit, got !ok")
-	}
-	want := "/usr/local/bin/foo --arg"
-	if v != want {
-		t.Fatalf("got %q want %q", v, want)
-	}
-}
-
-func TestExtractAssignmentValue_Program(t *testing.T) {
-	rule := `KERNEL=="a", PROGRAM="/lib/udev/helper", SYMLINK+="x"`
-	v, ok := extractAssignmentValue(rule, "PROGRAM")
-	if !ok {
-		t.Fatalf("expected hit")
-	}
-	if v != "/lib/udev/helper" {
-		t.Fatalf("got %q", v)
-	}
-}
-
-func TestExtractAssignmentValue_RunWithBraceArg(t *testing.T) {
-	rule := `KERNEL=="a", RUN{program}+="/x"`
-	v, ok := extractAssignmentValue(rule, "RUN")
-	if !ok {
-		t.Fatalf("expected hit on RUN{program}+=")
-	}
-	if v != "/x" {
-		t.Fatalf("got %q", v)
-	}
-}
-
-func TestExtractAssignmentValue_KeyNotPresent(t *testing.T) {
-	rule := `KERNEL=="a", SYMLINK+="x"`
-	if _, ok := extractAssignmentValue(rule, "RUN"); ok {
-		t.Fatalf("unexpected hit")
-	}
-}
-
-func TestExtractAssignmentValue_WordBoundary(t *testing.T) {
-	// A key that happens to contain "RUN" as a substring must not
-	// match.
-	rule := `KERNEL=="a", PRERUN_HOOK=="foo"`
-	if _, ok := extractAssignmentValue(rule, "RUN"); ok {
-		t.Fatalf("unexpected hit on PRERUN_HOOK")
+func TestRuleCommands(t *testing.T) {
+	for _, tc := range []struct {
+		rule            string
+		want            string
+		run, hasProgram bool
+	}{
+		{`KERNEL=="a", RUN+="/usr/local/bin/foo --arg"`, "/usr/local/bin/foo --arg", true, false},
+		{`KERNEL=="a", PROGRAM="/lib/udev/helper", SYMLINK+="x"`, "/lib/udev/helper", false, true},
+		{`KERNEL=="a", RUN{program}+="/x"`, "/x", true, false},
+		{`KERNEL=="a", SYMLINK+="x"`, "", false, false},
+		{`KERNEL=="a", PRERUN_HOOK=="foo"`, "", false, false},
+		{`RUN+="/bin/sh -c \"a, b\"", RUN+="/y"`, "/bin/sh -c \"a, b\"|/y", true, false},
+	} {
+		cmds, run, prog := ruleCommands(tc.rule)
+		if got := strings.Join(cmds, "|"); got != tc.want || run != tc.run || prog != tc.hasProgram {
+			t.Errorf("%s: got %q run=%v program=%v", tc.rule, got, run, prog)
+		}
 	}
 }
 

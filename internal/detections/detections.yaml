@@ -34,11 +34,11 @@ detections:
   # ---------- High-precision exec_target patterns -------------------
 
   - id: payload_under_tmp_via_persistence
-    description: Persistence record points at a tmp-class payload that does not exist on disk
+    description: Persistence record executes a tmp-class payload (/tmp, /var/tmp, /dev/shm, /run/shm), whether or not the payload is still on disk
     severity: high
     mitre: [T1053.003, T1574.006, T1556.003, T1543.002, T1546]
     when:
-      signals_all: [exec_target_orphan, interpreter_in_tmp]
+      signals_all: [interpreter_in_tmp]
 
   - id: persistence_fetch_piped_to_shell
     description: Persistence locus pipes a downloader/decoder straight into a shell (curl|sh, base64 -d|bash, bash <(curl)) — Tier-B behavioral grammar (ADR-0017) over the full lifted line; the -o/-O file form and non-shell sinks are excluded by construction. Catches the tell-free owned-path downloader the structural signals miss
@@ -126,13 +126,7 @@ detections:
     mitre: [T1546.004]
     when:
       module_in: [profile]
-      content_contains_any:
-        - "| sh"
-        - "| bash"
-        - "|sh "
-        - "|bash "
-        - "curl | "
-        - "wget | "
+      signals_all: [fetch_piped_to_interpreter]
 
   - id: motd_remote_fetch
     description: motd or update-motd.d script pipes a curl/wget download into a shell interpreter
@@ -140,13 +134,7 @@ detections:
     mitre: [T1037]
     when:
       module_in: [motd]
-      content_contains_any:
-        - "| sh"
-        - "| bash"
-        - "|sh "
-        - "|bash "
-        - "curl | "
-        - "wget | "
+      signals_all: [fetch_piped_to_interpreter]
 
   # ---------- Sysv with implant-style /tmp body usage --------------
 
@@ -365,6 +353,57 @@ detections:
       site_class_in: [environment.d]
       signals_any: [non_package_path, exec_target_orphan, interpreter_in_tmp]
 
+  - id: systemd_manager_env_injection
+    description: systemd's system.conf / user.conf sets a loader or shell-startup variable (LD_PRELOAD/LD_AUDIT/BASH_ENV/ENV) to a file outside the package universe — it reaches every service the manager starts
+    severity: high
+    mitre: [T1574.006]
+    when:
+      site_class_in: [systemd.managerconf]
+      signals_any: [non_package_path, exec_target_orphan, interpreter_in_tmp]
+
+  - id: inetd_service_unmanaged
+    description: an enabled xinetd/inetd service runs a shell or a program outside the package universe for whoever connects to the port — the classic bind-shell backdoor
+    severity: high
+    mitre: [T1543]
+    when:
+      site_class_in: [xinetd.d]
+      signals_any: [non_package_path, exec_target_orphan, interpreter_in_tmp, shell_indirect]
+
+  - id: persistence_dir_mounted_over
+    description: something is mounted over a persistence directory (/etc/cron.d, /etc/systemd/system, ...), so its real contents are hidden from this collection and from any admin. Legitimate only on images that bind single configuration directories
+    severity: high
+    mitre: [T1564.013]
+    when:
+      signals_all: [persistence_dir_mounted_over]
+
+  - id: process_hidden_by_mount
+    description: something is mounted over /proc/<pid>, which hides that process from ps, top and every /proc reader. No legitimate use is known
+    severity: critical
+    mitre: [T1564.013]
+    when:
+      signals_all: [proc_pid_mounted_over]
+
+  - id: persistence_file_oversized
+    description: a persistence file is above the agent's size cap and was not parsed. Such files are normally a few KiB; padding one with comments is a cheap way to escape a scanner. Read it by hand
+    severity: high
+    mitre: [T1027.001]
+    when:
+      signals_all: [oversized_unparsed]
+
+  - id: ssh_key_service_account
+    description: an unrestricted SSH key logs in as a system account (www-data, backup, daemon...). Residual FP class — git, postgres or backup accounts with keys on purpose, which the forced-command exemption and fleet stacking reduce
+    severity: medium
+    mitre: [T1098.004]
+    when:
+      signals_all: [ssh_key_service_account]
+
+  - id: ssh_key_relocated
+    description: an SSH key sits in a file that only AuthorizedKeysFile leads to, outside /etc/ssh and ~/.ssh — access that survives a review of the usual files. Residual FP class — a site policy that keeps keys elsewhere (fleet-common)
+    severity: medium
+    mitre: [T1098.004]
+    when:
+      signals_all: [ssh_key_relocated]
+
   - id: xsession_hook_unmanaged
     description: an X11 session script (/etc/X11/Xsession.d, xinitrc.d, ~/.xprofile) sources/execs a command outside the package universe on every graphical login. Packaged session scripts stay silent; this fires only on the non-package/orphan co-indicator. Surface exists only where a desktop environment is installed
     severity: high
@@ -473,6 +512,27 @@ detections:
     when:
       signals_any: [tmpfiles_creates_under_tmp]
 
+  - id: tmpfiles_replants_persistence
+    description: systemd-tmpfiles directive writes, links or copies content into a path the system executes or trusts (cron, systemd units, sudoers, ld.so.preload, root dotfiles) — the implant returns at every boot after a cleanup. Residual FP class — site configuration deployed through tmpfiles.d
+    severity: high
+    mitre: [T1543.002, T1053.003]
+    when:
+      signals_all: [tmpfiles_writes_persistence]
+
+  - id: systemd_unit_loader_env_injection
+    description: systemd unit or drop-in sets a loader or interpreter hook variable (LD_PRELOAD, LD_AUDIT, BASH_ENV and similar) — the service keeps its packaged ExecStart while running attacker code. Residual FP class — allocator preloads such as jemalloc
+    severity: high
+    mitre: [T1574.006, T1543.002]
+    when:
+      signals_all: [systemd_env_injection]
+
+  - id: sudoers_authentication_disabled
+    description: sudoers Defaults line turns password authentication off (!authenticate) — equivalent to NOPASSWD on every rule in its scope
+    severity: high
+    mitre: [T1548.003]
+    when:
+      signals_all: [sudoers_authenticate_disabled]
+
   - id: sysusers_second_uid_zero
     description: systemd-sysusers declares a uid-0 user with a non-root name (declarative second-root-account implant)
     severity: critical
@@ -519,7 +579,7 @@ detections:
       signals_all: [non_package_path]
 
   - id: k8s_static_pod_unqualified_image
-    description: Static pod manifest references a bare image name (no registry, no tag) — legitimate kubelet pods always use full registry refs like registry.k8s.io/kube-apiserver:v1.30.0
+    description: Static pod manifest references an image without a registry or repository path (such as nginx:latest) — legitimate kubelet pods always use full registry refs like registry.k8s.io/kube-apiserver:v1.30.0
     severity: high
     mitre: [T1543.005]
     when:

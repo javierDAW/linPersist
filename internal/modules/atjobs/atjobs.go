@@ -25,7 +25,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -41,6 +40,7 @@ const mitreAtJobs = "T1053.001"
 var spoolDirs = []string{
 	"/var/spool/at",
 	"/var/spool/cron/atjobs",
+	"/var/spool/atjobs", // SUSE
 }
 
 // DefaultMaxFileSize bounds one spool entry. Real at jobs are
@@ -141,12 +141,12 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -239,23 +239,6 @@ func (m *Module) baseSignals(info os.FileInfo) []string {
 		out = append(out, core.SignalWorldWritable)
 	}
 	return out
-}
-
-// skipName mirrors the convention every other module uses: hide
-// dotfiles, backup files, and dpkg/rpm leftovers from the walker.
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func snippet(s string) string {

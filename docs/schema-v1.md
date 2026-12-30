@@ -32,7 +32,7 @@ is still emitted; the `errors[]` array carries the field-scoped failure.
 | `collected_at` | string (RFC 3339, UTC) | When the runner stamped the record. |
 | `agent_version` | string | e.g. `linpersist-0.1.0`. |
 | `module` | string | The collecting module's `Name()`. |
-| `site_class` | string | One of the `site_class` values in `matrix.yaml`. |
+| `site_class` | string | One of the `site_class` values in `matrix.yaml`, or `agent.collection` (see [Collection failures](#collection-failures)). |
 | `mitre` | array of strings | MITRE ATT&CK sub-technique IDs, e.g. `["T1053.003"]`. |
 | `locus` | string | Absolute path to the artifact on the host. |
 
@@ -41,6 +41,7 @@ is still emitted; the `errors[]` array carries the field-scoped failure.
 | Field | Type | Notes |
 | --- | --- | --- |
 | `agent_commit` | string | Short git SHA stamped at build time. |
+| `locus_link_target` | string | Where `locus` points when it is a symlink. Absent for regular files. |
 | `owner_uid`, `owner_gid` | int | Unix ownership of `locus`. |
 | `mode` | string | Four-digit octal, e.g. `"0644"`. |
 | `mtime`, `ctime`, `atime` | string (RFC 3339, UTC) | File timestamps. |
@@ -109,7 +110,7 @@ scores. The agent does NOT compute scores. Canonical names:
 | `recent_ctime_7d` | inode ctime within 7 days of `collected_at`. Computed centrally at the emit sink. Anti-timestomp: ctime cannot be back-dated by `touch -d`/`utimes`. `recent_ctime_7d` without `recent_mtime_7d` is the timestomp tell. |
 | `recent_ctime_30d` | ctime within 30 days but outside the 7-day window. |
 | `world_writable` | `0o002` bit set on mode. |
-| `non_package_path` | `exec_target_pkg_status == "orphan"`. |
+| `non_package_path` | `exec_target_pkg_status == "orphan"`. Not set, nor is `exec_target_orphan`, when `locus` is an unmodified packaged file and the target is not installed: a vendor file that names an optional helper. |
 | `package_file_tampered` | `locus` is a package-owned file whose content no longer matches the package-recorded digest. Sources: dpkg `md5sums` + `Conffiles:` stanza (MD5), rpm `FILEDIGESTS` (SHA-256 on RHEL7+/Rocky/Fedora, MD5 on EL5/6), apk `Z:` (SHA-1). Digest algorithm inferred from the recorded hex length. |
 | `interpreter_in_tmp` | `exec_target` under `/tmp`, `/var/tmp`, `/dev/shm`, `/run/shm`. |
 | `ld_preload_set` | `/etc/ld.so.preload` non-empty. |
@@ -121,8 +122,37 @@ scores. The agent does NOT compute scores. Canonical names:
 | `at_reboot` | Cron schedule uses the `@reboot` shorthand. |
 | `empty_file` | Envelope record emitted for an empty file when its mere existence matters (e.g. `cron.daily/` script of size 0). |
 
+| `sudoers_authenticate_disabled` | A sudoers entry turns off the password prompt with `!authenticate`. |
+| `group_disk_membership` | An account belongs to `disk` (raw access to block devices). |
+| `group_shadow_membership` | An account belongs to `shadow` (can read password hashes). |
+| `systemd_env_injection` | A unit sets a loader variable such as `LD_PRELOAD` for the service it starts. |
+| `tmpfiles_writes_persistence` | A tmpfiles.d directive writes into another persistence location, so the implant returns at boot. |
+| `persistence_dir_mounted_over` | `locus` is a mount point that covers a persistence directory. Its real contents were not collected. |
+| `proc_pid_mounted_over` | `locus` is a mount over `/proc/<pid>`, which hides that process. |
+| `oversized_unparsed` | A persistence file above the size cap: recorded but not parsed. |
+| `ssh_key_service_account` | Unrestricted key for a system account (uid 1-999, home outside `/home`). |
+| `ssh_key_relocated` | Key in a file reached only through `AuthorizedKeysFile`, outside `/etc/ssh`. |
+
+`exec_target` names the program that matters, not always the first word of
+the command: for `env /opt/x`, `true && /opt/x` or `bash /opt/x` it is
+`/opt/x` when no package owns that file.
+
+The table lists the common signals; `internal/core/signals_catalog.go` is
+the complete catalog.
+
 New signal names require updating `internal/core/signals.go` AND this
 table.
+
+## Collection failures
+
+When a module does not finish, the agent emits one record with
+`site_class: "agent.collection"`, `locus: "module:<name>"` and an
+`errors[]` entry whose code is `PANIC`, `TIMEOUT`, `ABANDONED`, `CANCELED`
+or `MODULE_ERROR` (for example, a directory it may not read). It is not
+persistence evidence: it says that the absence of findings from that module
+on that host proves nothing. `linpersist-report` and `tools/ingest.sh` show
+these records as warnings and keep them out of the queries; other consumers
+should filter on `site_class` in the same way.
 
 ## Errors
 

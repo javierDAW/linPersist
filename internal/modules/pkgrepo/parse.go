@@ -1,7 +1,6 @@
 package pkgrepo
 
 import (
-	"bufio"
 	"net/url"
 	"strings"
 
@@ -17,8 +16,7 @@ func parseApt(raw []byte) []repoEntry {
 	text := string(raw)
 
 	// One-line: `deb [opt=val ...] <uri> <suite> <components...>`.
-	sc := bufio.NewScanner(strings.NewReader(text))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner([]byte(text))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -46,8 +44,8 @@ func parseApt(raw []byte) []repoEntry {
 	}
 
 	// deb822: stanzas separated by blank lines; keys Types/URIs/Trusted.
-	for _, stanza := range strings.Split(text, "\n\n") {
-		var isRepo, trusted bool
+	for _, stanza := range splitStanzas(text) {
+		var isRepo, trusted, disabled bool
 		var uris, snip string
 		for _, ln := range strings.Split(stanza, "\n") {
 			ln = strings.TrimSpace(ln)
@@ -69,15 +67,13 @@ func parseApt(raw []byte) []repoEntry {
 				if snip == "" {
 					snip = ln
 				}
-			case "trusted":
-				trusted = strings.EqualFold(strings.TrimSpace(v), "yes")
+			case "trusted", "allow-insecure":
+				trusted = trusted || boolValue(v, false)
 			case "enabled":
-				if strings.EqualFold(strings.TrimSpace(v), "no") {
-					isRepo = false
-				}
+				disabled = !boolValue(v, true)
 			}
 		}
-		if !isRepo {
+		if !isRepo || disabled {
 			continue
 		}
 		for _, u := range strings.Fields(uris) {
@@ -112,8 +108,7 @@ func parseYum(raw []byte) []repoEntry {
 		}
 		section, enabled, gpgcheck, url, snip = "", true, true, "", ""
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
@@ -132,9 +127,9 @@ func parseYum(raw []byte) []repoEntry {
 		v = strings.TrimSpace(v)
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "enabled":
-			enabled = v != "0"
+			enabled = boolValue(v, true)
 		case "gpgcheck":
-			gpgcheck = v != "0"
+			gpgcheck = boolValue(v, true)
 		case "baseurl", "metalink", "mirrorlist":
 			if url == "" {
 				url = firstField(v)
@@ -161,8 +156,11 @@ func repoSignals(trusted bool, uri string) []string {
 // aptOptTrusted reports whether an apt options block carries trusted=yes.
 func aptOptTrusted(opts string) bool {
 	for _, f := range strings.Fields(opts) {
-		if k, v, ok := splitKV(f, '='); ok && strings.EqualFold(strings.TrimSpace(k), "trusted") &&
-			strings.EqualFold(strings.TrimSpace(v), "yes") {
+		k, v, ok := splitKV(f, '=')
+		if !ok {
+			continue
+		}
+		if k = strings.ToLower(k); (k == "trusted" || k == "allow-insecure") && boolValue(v, false) {
 			return true
 		}
 	}
@@ -203,4 +201,33 @@ func splitKV(s string, sep byte) (string, string, bool) {
 		return "", "", false
 	}
 	return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+1:]), true
+}
+
+// boolValue parses the boolean spellings apt, dnf and zypper accept.
+func boolValue(v string, def bool) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "yes", "true", "on", "with", "enable":
+		return true
+	case "0", "no", "false", "off", "without", "disable":
+		return false
+	}
+	return def
+}
+
+// splitStanzas separates deb822 stanzas on blank lines, which may hold
+// whitespace or a carriage return.
+func splitStanzas(text string) []string {
+	var out []string
+	var cur []string
+	for _, ln := range append(strings.Split(text, "\n"), "") {
+		if strings.TrimSpace(ln) != "" {
+			cur = append(cur, ln)
+			continue
+		}
+		if len(cur) > 0 {
+			out = append(out, strings.Join(cur, "\n"))
+			cur = nil
+		}
+	}
+	return out
 }

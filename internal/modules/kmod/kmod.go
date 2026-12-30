@@ -23,8 +23,6 @@
 package kmod
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -53,6 +51,7 @@ var modulesLoadDirs = []string{
 	"/etc/modules-load.d",
 	"/usr/lib/modules-load.d",
 	"/run/modules-load.d",
+	"/usr/local/lib/modules-load.d",
 }
 
 // modprobeDirs hold *.conf files where each line is a modprobe(5)
@@ -62,6 +61,7 @@ var modprobeDirs = []string{
 	"/lib/modprobe.d",
 	"/usr/lib/modprobe.d",
 	"/run/modprobe.d",
+	"/usr/local/lib/modprobe.d",
 }
 
 // Options configures the kmod module.
@@ -80,6 +80,9 @@ type Options struct {
 }
 
 const DefaultMaxFileSize = 1 << 20
+
+// maxKOSize bounds the hash of a kernel module: GPU drivers run to tens of MiB.
+const maxKOSize = 128 << 20
 
 // Module collects kernel-module persistence sites.
 type Module struct {
@@ -152,7 +155,7 @@ func (m *Module) resolveModuleKO(rec *core.Record, modName string) {
 		return
 	}
 	rec.ExecTarget = ko
-	if sum, ok := core.HashFileCapped(m.resolve(ko), m.opts.MaxFileSize); ok {
+	if sum, ok := core.HashFileCapped(m.resolve(ko), maxKOSize); ok {
 		rec.ExecTargetSHA256 = sum
 	}
 }
@@ -187,12 +190,12 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 			errs = append(errs, err)
 		}
 	}
-	for _, dir := range modulesLoadDirs {
+	for _, dir := range core.DistinctDirs(m.resolve, modulesLoadDirs) {
 		if err := m.walkDir(ctx, dir, kindModulesLoad, emit); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	for _, dir := range modprobeDirs {
+	for _, dir := range core.DistinctDirs(m.resolve, modprobeDirs) {
 		if err := m.walkDir(ctx, dir, kindModprobe, emit); err != nil {
 			errs = append(errs, err)
 		}
@@ -229,7 +232,7 @@ func (m *Module) collectListFile(ctx context.Context, logical string, emit func(
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -260,7 +263,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, kind lineKind, 
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipName(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		if !strings.HasSuffix(name, ".conf") {
@@ -268,7 +271,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, kind lineKind, 
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -322,13 +325,13 @@ func (m *Module) buildRecord(logical string, info os.FileInfo, raw string, kind 
 	switch kind {
 	case kindModprobe:
 		switch verb {
-		case "install":
+		case "install", "remove":
 			// rest = "<module-name> <command...>". argv[0] of the
 			// command is the second token of rest.
 			_, cmd := splitFirstToken(rest)
 			if cmd != "" {
-				et, _ := splitFirstToken(cmd)
-				if et != "" && !isModprobeSelfCall(et) {
+				rec.FullExecLine = cmd
+				if et := directiveTarget(cmd); et != "" {
 					// The kmod_install_directive signal and the
 					// exec_target enrichments only fire when argv[0]
 					// is NOT modprobe itself. The recursive form
@@ -440,8 +443,7 @@ func (m *Module) execTargetSignals(in []string, target string) []string {
 // continuations, drops comment-only and blank logical lines, and
 // returns the surviving lines as plain strings (no trailing newline).
 func parseLogicalLines(raw []byte) []string {
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	var physical []string
 	for sc.Scan() {
 		physical = append(physical, sc.Text())
@@ -485,30 +487,31 @@ func splitFirstToken(s string) (first, rest string) {
 	return s[:idx], strings.TrimLeft(s[idx:], " \t")
 }
 
-// isModprobeSelfCall returns true if argv[0] of a modprobe `install`
-// directive's replacement command is the modprobe binary itself.
-// Distros ship recursive-modprobe install lines for hardware aliases
-// (e.g. /lib/modprobe.d/dist-alsa.conf carries
-// `install snd-trident /sbin/modprobe --ignore-install snd-pcm ...`).
-// These are baseline configuration, not persistence vectors, and
-// firing kmod_install_directive on them generates Q7 / Q11 noise
-// proportional to host count. Both the historical /sbin/modprobe
-// and the usr-merged /usr/sbin/modprobe forms are recognised.
-func isModprobeSelfCall(argv0 string) bool {
-	return argv0 == "/sbin/modprobe" || argv0 == "/usr/sbin/modprobe"
+// directiveTarget returns the program an install/remove command line runs,
+// or "" when it only chains back to modprobe. The whole line goes to a
+// shell, so "/sbin/modprobe --ignore-install x; /opt/p" is judged by /opt/p,
+// not by its first word.
+func directiveTarget(cmd string) string {
+	first, _ := splitFirstToken(cmd)
+	if !isModprobeSelfCall(first) {
+		return strings.TrimRight(first, ";&|")
+	}
+	for _, argv := range core.Commands(cmd) {
+		switch argv[0] {
+		case ":", "true", "false", "exit", "test", "[", "echo":
+			continue
+		}
+		if !isModprobeSelfCall(argv[0]) {
+			return argv[0]
+		}
+	}
+	return ""
 }
 
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
+func isModprobeSelfCall(argv0 string) bool {
+	switch argv0 {
+	case "modprobe", "/sbin/modprobe", "/usr/sbin/modprobe", "/usr/bin/modprobe", "/bin/modprobe":
 		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
 	}
 	return false
 }

@@ -1,9 +1,10 @@
 package sysv
 
 import (
-	"bufio"
 	"bytes"
 	"strings"
+
+	"github.com/jarmidaw/linpersist/internal/core"
 )
 
 // Normalize returns the canonical content of a sysv-style init
@@ -33,8 +34,7 @@ import (
 func Normalize(raw []byte) []byte {
 	var out bytes.Buffer
 	out.Grow(len(raw))
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), " \t\r")
 		t := strings.TrimLeft(line, " \t")

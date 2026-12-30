@@ -51,7 +51,7 @@ import (
 // raise SignalFileCapPrivileged. cap numbers per linux/capability.h:
 // DAC_OVERRIDE=1, DAC_READ_SEARCH=2, SETGID=6, SETUID=7, SYS_MODULE=16,
 // SYS_RAWIO=17, SYS_PTRACE=19, SYS_ADMIN=21, SETFCAP=31.
-const privilegedCapMask = 1<<1 | 1<<2 | 1<<6 | 1<<7 | 1<<16 | 1<<17 | 1<<19 | 1<<21 | 1<<31
+const privilegedCapMask = 1<<0 | 1<<1 | 1<<2 | 1<<3 | 1<<6 | 1<<7 | 1<<16 | 1<<17 | 1<<19 | 1<<21 | 1<<31
 
 // readFileCaps reads the security.capability xattr of realPath and
 // reports whether file capabilities are present and whether the
@@ -90,9 +90,19 @@ const (
 var DefaultRoots = []string{
 	"/usr/bin",
 	"/usr/sbin",
-	"/usr/local/bin",
-	"/usr/local/sbin",
+	"/usr/local",
+	"/usr/lib",
+	"/usr/lib64",
+	"/usr/libexec",
+	"/bin", "/sbin", "/lib", "/lib64", // separate only without merged /usr
 	"/opt",
+	"/root",
+	"/etc",
+	"/srv",
+	"/var/www",
+	"/var/spool",
+	"/var/cache",
+	"/dev/shm",
 	"/home",
 	"/tmp",
 	"/var/tmp",
@@ -115,6 +125,8 @@ var skipDirs = map[string]struct{}{
 var systemRootPrefixes = []string{
 	"/usr/bin/", "/usr/sbin/",
 	"/usr/local/bin/", "/usr/local/sbin/",
+	"/usr/lib/", "/usr/lib64/", "/usr/libexec/", "/usr/local/",
+	"/bin/", "/sbin/", "/lib/", "/lib64/", "/etc/",
 	"/opt/",
 }
 
@@ -182,7 +194,7 @@ func (m *Module) SiteClasses() []string {
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	roots := m.opts.Roots
 	if roots == nil {
-		roots = DefaultRoots
+		roots = core.DistinctDirs(m.resolve, DefaultRoots)
 	}
 	var errs []error
 	for _, root := range roots {
@@ -215,6 +227,12 @@ func (m *Module) walkRoot(ctx context.Context, logicalRoot string, emit func(cor
 		}
 		return fmt.Errorf("lstat %s: %w", logicalRoot, err)
 	}
+	devs := map[uint64]bool{} // device -> descend into it
+	if info, err := os.Stat(realRoot); err == nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			devs[uint64(st.Dev)] = true // the root itself was asked for
+		}
+	}
 	return filepath.WalkDir(realRoot, func(realPath string, d fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -232,6 +250,17 @@ func (m *Module) walkRoot(ctx context.Context, logicalRoot string, emit func(cor
 		if d.IsDir() {
 			if _, skip := skipDirs[logicalPath]; skip {
 				return fs.SkipDir
+			}
+			if info, err := d.Info(); err == nil {
+				if st, ok := info.Sys().(*syscall.Stat_t); ok {
+					dev := uint64(st.Dev)
+					if _, known := devs[dev]; !known {
+						devs[dev] = suidMatters(realPath)
+					}
+					if !devs[dev] {
+						return fs.SkipDir
+					}
+				}
 			}
 			return nil
 		}
@@ -280,6 +309,25 @@ func (m *Module) walkRoot(ctx context.Context, logicalRoot string, emit func(cor
 // logicalize converts a real (rooted) path back to the logical path
 // callers expect to see in NDJSON. When Options.Root is empty this is
 // a no-op.
+// remoteFS are the statfs magics of network and host-share filesystems.
+// Walking one can take minutes, and its files belong to another machine.
+var remoteFS = map[uint32]bool{
+	0x6969: true, 0x517b: true, 0xff534d42: true, 0xfe534d42: true, // nfs, smb, cifs, smb2
+	0x01021997: true, 0x65735546: true, 0x00c36400: true, 0x5346414f: true, // 9p, fuse, ceph, afs
+	0x0187: true, // autofs
+}
+
+// suidMatters reports whether a filesystem mounted inside a walked root is
+// worth descending into: a local one on which the kernel honors suid.
+func suidMatters(dir string) bool {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return true
+	}
+	const stNosuid = 0x2
+	return st.Flags&stNosuid == 0 && !remoteFS[uint32(st.Type)]
+}
+
 func (m *Module) logicalize(realPath string) string {
 	if m.opts.Root == "" {
 		return realPath

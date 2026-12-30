@@ -31,6 +31,9 @@ import (
 // Mirrors `*Report` in shape (Generated, AgentVersion, Sources, ...)
 // so the renderers can share helpers without ad-hoc plumbing.
 type HostDossier struct {
+	// CollectionFailures lists the modules that did not finish on this host.
+	CollectionFailures []CollectionFailure
+
 	Generated    time.Time
 	AgentVersion string
 	Sources      []string
@@ -144,6 +147,10 @@ func buildDossier(records []core.Record, host string, sources []string, skipped 
 		return nil, listAvailableHosts(records)
 	}
 
+	var failures []CollectionFailure
+	records, _ = splitCollection(records)
+	hostRecords, failures = splitCollection(hostRecords)
+
 	d := &HostDossier{
 		Generated:    time.Now().UTC(),
 		AgentVersion: agentVersion,
@@ -151,6 +158,7 @@ func buildDossier(records []core.Record, host string, sources []string, skipped 
 		SkippedLines: skipped,
 	}
 	d.Host = computeHostHeader(hostRecords)
+	d.CollectionFailures = failures
 	d.HostRecords = len(hostRecords)
 	d.HostModules = countDistinct(hostRecords, func(r core.Record) string { return r.Module })
 	d.HostSiteClasses = countDistinct(hostRecords, func(r core.Record) string { return r.SiteClass })

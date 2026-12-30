@@ -9,18 +9,18 @@
 //   - passwd.group   one record per group line
 //   - passwd.gshadow one record per gshadow line
 //
-// Privacy policy (ADR-0005): password hashes in /etc/shadow and
-// /etc/gshadow are NEVER emitted. They are reduced to a status
+// Privacy policy (ADR-0005): password hashes are NEVER emitted, whichever
+// of the four files holds them. They are reduced to a status
 // enum (set / locked / disabled / empty / unknown).
 package passwd
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -45,15 +45,18 @@ var privilegedGroupSignals = map[string]string{
 	"adm":    core.SignalGroupAdmMembership,
 	"lxd":    core.SignalGroupLxdMembership,
 	"root":   core.SignalGroupRootMembership,
+	"disk":   core.SignalGroupDiskMembership,
+	"shadow": core.SignalGroupShadowMembership,
+	// Incus is the LXD fork: same socket, same root-equivalent access.
+	"incus":       core.SignalGroupLxdMembership,
+	"incus-admin": core.SignalGroupLxdMembership,
 }
 
 // nonRootMembers parses a sorted comma-separated group-member list and
 // returns true if at least one member is not "root" and not empty.
 // /etc/group's 4th field is the supplemental-member CSV; users with
-// the group as their PRIMARY group don't appear there (they're listed
-// in /etc/passwd's 4th field as a numeric gid). Per-line scope is
-// fine for T1098.007 — supplemental membership is the documented
-// vector for the implant we are surfacing.
+// the group as their PRIMARY group don't appear there: collectPasswd
+// records those by gid (see accounts.primary).
 func nonRootMembers(members string) bool {
 	if members == "" {
 		return false
@@ -65,6 +68,23 @@ func nonRootMembers(members string) bool {
 		return true
 	}
 	return false
+}
+
+// accounts is what /etc/passwd contributes to reading the other files.
+type accounts struct {
+	// emitted holds the users that passed the passwd filter; only they get
+	// a passwd.shadow record.
+	emitted map[string]struct{}
+	// primary is the set of gids some non-root user with an interactive
+	// shell has as primary group. That is full membership, yet /etc/group
+	// does not list it. RHEL's sync/shutdown/halt accounts (gid 0) are left
+	// out because their "shell" is not one.
+	primary map[string]struct{}
+}
+
+var interactiveShells = map[string]bool{
+	"": true, "sh": true, "bash": true, "dash": true, "ash": true, "zsh": true,
+	"ksh": true, "mksh": true, "fish": true, "csh": true, "tcsh": true, "rbash": true,
 }
 
 type Options struct {
@@ -113,20 +133,19 @@ func (m *Module) SiteClasses() []string {
 	}
 }
 
-// Collect reads the four passwd-family files in order. The set of
-// "interesting" users built from /etc/passwd is reused to filter
-// /etc/shadow so we only emit shadow records for users that passed
+// Collect reads the four passwd-family files in order. What /etc/passwd
+// says about users is reused: to filter /etc/shadow so we only emit shadow records for users that passed
 // the passwd filter.
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
-	interesting := map[string]struct{}{}
-	if err := m.collectPasswd(ctx, "/etc/passwd", interesting, emit); err != nil {
+	acc := accounts{emitted: map[string]struct{}{}, primary: map[string]struct{}{}}
+	if err := m.collectPasswd(ctx, "/etc/passwd", acc, emit); err != nil {
 		errs = append(errs, err)
 	}
-	if err := m.collectShadow(ctx, "/etc/shadow", interesting, emit); err != nil {
+	if err := m.collectShadow(ctx, "/etc/shadow", acc, emit); err != nil {
 		errs = append(errs, err)
 	}
-	if err := m.collectGroup(ctx, "/etc/group", emit); err != nil {
+	if err := m.collectGroup(ctx, "/etc/group", acc, emit); err != nil {
 		errs = append(errs, err)
 	}
 	if err := m.collectGshadow(ctx, "/etc/gshadow", emit); err != nil {
@@ -143,15 +162,14 @@ func (m *Module) resolve(logical string) string {
 }
 
 // collectPasswd reads /etc/passwd, filters, and emits passwd.user
-// records. Populates `interesting` with the usernames that passed
-// the filter, for use by collectShadow.
-func (m *Module) collectPasswd(ctx context.Context, logical string, interesting map[string]struct{}, emit func(core.Record)) error {
+// records. Fills acc for use by collectShadow and
+// collectGroup.
+func (m *Module) collectPasswd(ctx context.Context, logical string, acc accounts, emit func(core.Record)) error {
 	raw, info, err := m.readFile(ctx, logical, "passwd.user", emit)
 	if err != nil || raw == nil {
 		return err
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return nil
@@ -163,19 +181,21 @@ func (m *Module) collectPasswd(ctx context.Context, logical string, interesting 
 		if !shouldEmitUser(pu) {
 			continue
 		}
-		interesting[pu.user] = struct{}{}
+		acc.emitted[pu.user] = struct{}{}
+		if !isUIDZero(pu.uid) && (pu.shell == "" || interactiveShells[path.Base(pu.shell)]) {
+			acc.primary[pu.gid] = struct{}{}
+		}
 		emit(m.recordFromPasswdUser(logical, info, pu))
 	}
 	return nil
 }
 
-func (m *Module) collectShadow(ctx context.Context, logical string, interesting map[string]struct{}, emit func(core.Record)) error {
+func (m *Module) collectShadow(ctx context.Context, logical string, acc accounts, emit func(core.Record)) error {
 	raw, info, err := m.readFile(ctx, logical, "passwd.shadow", emit)
 	if err != nil || raw == nil {
 		return err
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return nil
@@ -184,7 +204,7 @@ func (m *Module) collectShadow(ctx context.Context, logical string, interesting 
 		if !ok {
 			continue
 		}
-		if _, want := interesting[se.user]; !want {
+		if _, want := acc.emitted[se.user]; !want {
 			continue
 		}
 		emit(m.recordFromShadow(logical, info, se))
@@ -192,13 +212,12 @@ func (m *Module) collectShadow(ctx context.Context, logical string, interesting 
 	return nil
 }
 
-func (m *Module) collectGroup(ctx context.Context, logical string, emit func(core.Record)) error {
+func (m *Module) collectGroup(ctx context.Context, logical string, acc accounts, emit func(core.Record)) error {
 	raw, info, err := m.readFile(ctx, logical, "passwd.group", emit)
 	if err != nil || raw == nil {
 		return err
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return nil
@@ -207,7 +226,8 @@ func (m *Module) collectGroup(ctx context.Context, logical string, emit func(cor
 		if !ok {
 			continue
 		}
-		emit(m.recordFromGroup(logical, info, ge))
+		_, primary := acc.primary[ge.gid]
+		emit(m.recordFromGroup(logical, info, ge, primary))
 	}
 	return nil
 }
@@ -217,8 +237,7 @@ func (m *Module) collectGshadow(ctx context.Context, logical string, emit func(c
 	if err != nil || raw == nil {
 		return err
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return nil
@@ -241,7 +260,7 @@ func (m *Module) readFile(ctx context.Context, logical, siteClass string, emit f
 		return nil, nil, ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil, nil
@@ -283,8 +302,12 @@ func (m *Module) recordFromPasswdUser(logical string, info os.FileInfo, pu passw
 	}
 	core.FillFileMeta(&rec, info)
 	signals := m.baseSignals(info, logical)
-	if pu.uid == "0" && pu.user != "root" {
+	if isUIDZero(pu.uid) && pu.user != "root" {
 		signals = append(signals, core.SignalPasswdUIDZero)
+	}
+	// "eve::0:0:..." in /etc/passwd itself: no shadow entry is consulted.
+	if pu.pass == "" {
+		signals = append(signals, core.SignalPasswdNoPassword)
 	}
 	signals = append(signals, m.execTargetSignals(pu.shell)...)
 	if m.targetMtimeRecent(pu.shell) {
@@ -318,7 +341,7 @@ func (m *Module) recordFromShadow(logical string, info os.FileInfo, se shadowEnt
 	return rec
 }
 
-func (m *Module) recordFromGroup(logical string, info os.FileInfo, ge groupEntry) core.Record {
+func (m *Module) recordFromGroup(logical string, info os.FileInfo, ge groupEntry, primaryMember bool) core.Record {
 	rec := core.Record{
 		Module:            m.Name(),
 		SiteClass:         "passwd.group",
@@ -339,7 +362,7 @@ func (m *Module) recordFromGroup(logical string, info os.FileInfo, ge groupEntry
 	// Records for privileged groups with only root (or empty
 	// membership) remain under passwd.group — they are baseline
 	// system shape, not an escalation pivot.
-	if sig, ok := privilegedGroupSignals[ge.name]; ok && nonRootMembers(ge.members) {
+	if sig, ok := privilegedGroupSignals[ge.name]; ok && (primaryMember || nonRootMembers(ge.members)) {
 		rec.SiteClass = "passwd.group.privileged"
 		rec.MITRE = []string{mitrePasswd, mitreGroupPrivileged}
 		signals = append(signals, sig)

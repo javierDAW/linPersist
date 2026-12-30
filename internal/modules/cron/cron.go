@@ -17,7 +17,6 @@
 package cron
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -131,7 +130,12 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	}
 
 	// cron.user: /var/spool/cron/crontabs/* (Debian) + /var/spool/cron/* (RHEL)
-	for _, dir := range []string{"/var/spool/cron/crontabs", "/var/spool/cron"} {
+	for _, dir := range core.DistinctDirs(m.resolve, []string{
+		"/var/spool/cron/crontabs", // Debian
+		"/var/spool/cron",          // RHEL
+		"/var/spool/cron/tabs",     // SUSE
+		"/etc/crontabs",            // Alpine (busybox crond)
+	}) {
 		if err := m.collectCrontabDir(ctx, dir, "cron.user", false, emit); err != nil {
 			errs = append(errs, err)
 		}
@@ -143,6 +147,12 @@ func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 		"/etc/cron.daily",
 		"/etc/cron.weekly",
 		"/etc/cron.monthly",
+		"/etc/cron.yearly",
+		"/etc/periodic/15min", // Alpine
+		"/etc/periodic/hourly",
+		"/etc/periodic/daily",
+		"/etc/periodic/weekly",
+		"/etc/periodic/monthly",
 	} {
 		if err := m.collectPeriodicDir(ctx, dir, emit); err != nil {
 			errs = append(errs, err)
@@ -174,7 +184,7 @@ func (m *Module) collectCrontabFile(ctx context.Context, logical, siteClass stri
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -206,12 +216,12 @@ func (m *Module) collectCrontabDir(ctx context.Context, logicalDir, siteClass st
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipDirEntry(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -221,23 +231,6 @@ func (m *Module) collectCrontabDir(ctx context.Context, logicalDir, siteClass st
 		m.processCrontabFile(ctx, logical, real, info, siteClass, hasUser, emit)
 	}
 	return nil
-}
-
-// skipDirEntry returns true for dpkg backup files, dotfiles, and
-// editor-style backups that cron also ignores.
-func skipDirEntry(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 // processCrontabFile reads, parses and emits records for one crontab
@@ -263,8 +256,7 @@ func (m *Module) processCrontabFile(ctx context.Context, logical, real string, i
 		return
 	}
 
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return
@@ -296,7 +288,6 @@ func (m *Module) recordFromParsedLine(logical string, info os.FileInfo, siteClas
 		ContentSHA256:     core.HashHexString(pl.raw),
 		ContentNormSHA256: core.HashHexString(canon),
 		ContentSnippet:    snippet(canon),
-		FullExecLine:      canon, // Tier-B behavioral scan over the full line
 	}
 	core.FillFileMeta(&rec, info)
 	signals := m.baseSignals(info, logical)
@@ -304,11 +295,17 @@ func (m *Module) recordFromParsedLine(logical string, info os.FileInfo, siteClas
 	switch pl.kind {
 	case lineVarAssignment:
 		signals = append(signals, core.SignalCronVarAssignment)
+		// These name a file that every job in the table executes or loads.
+		switch pl.varName {
+		case "SHELL", "BASH_ENV", "ENV", "LD_PRELOAD", "LD_AUDIT":
+			rec.FullExecLine = strings.Trim(pl.varValue, `"'`)
+		}
 	case lineScheduleEntry:
 		if pl.schedule == "@reboot" {
 			signals = append(signals, core.SignalAtReboot)
 		}
-		first := firstToken(pl.command)
+		rec.FullExecLine = pl.command
+		first := commandTarget(pl.command)
 		if first != "" {
 			rec.ExecTarget = first
 			if strings.HasPrefix(first, "/") {
@@ -322,15 +319,11 @@ func (m *Module) recordFromParsedLine(logical string, info os.FileInfo, siteClas
 			// ARGUMENT is otherwise invisible. Resolve it and check both
 			// halves of the ownership/integrity asymmetry -- orphan (not
 			// packaged) AND owned-but-tampered (digest mismatch).
-			if arg, ok := core.InterpreterScriptArg(strings.Fields(pl.command)); ok {
+			if arg, ok := core.InterpreterScriptArg(core.SplitCommand(pl.command)); ok {
 				if _, st := m.opts.Provenance.LookupPath(arg); st == core.PkgStatusOrphan {
 					signals = append(signals, core.SignalInterpreterRunsOrphanScript)
 				}
-				if v, ok := m.opts.Provenance.(interface {
-					VerifyPath(string) core.PkgVerifyStatus
-				}); ok {
-					signals = append(signals, core.TamperSignal(v.VerifyPath(arg))...)
-				}
+				signals = append(signals, core.VerifyTarget(m.opts.Provenance, arg)...)
 			}
 		}
 	case lineMalformed:
@@ -434,17 +427,16 @@ func isSystemPath(p string) bool {
 	return false
 }
 
-// firstToken returns the first whitespace-separated token of a command.
-// Quoting is intentionally NOT honored in v0.1.0; commands using shell
-// quoting around the executable name are rare in cron and the
-// unqualified_exec_target signal already flags them for backend review.
-func firstToken(s string) string {
-	for i, r := range s {
-		if r == ' ' || r == '\t' {
-			return s[:i]
+// commandTarget returns the word of cmd that cron's shell executes: the
+// first one that is not a VAR=value prefix, with quotes removed.
+func commandTarget(cmd string) string {
+	for _, w := range core.SplitCommand(cmd) {
+		if name, _, ok := strings.Cut(w, "="); ok && isIdentifier(name) {
+			continue
 		}
+		return strings.TrimRight(w, ";&|")
 	}
-	return s
+	return ""
 }
 
 // snippet returns the first 256 bytes of s, byte-truncated to keep the
@@ -488,12 +480,12 @@ func (m *Module) collectPeriodicDir(ctx context.Context, logicalDir string, emit
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipDirEntry(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -541,6 +533,7 @@ func (m *Module) processPeriodicFile(ctx context.Context, logical, real string, 
 	rec.ContentSHA256 = core.HashHex(raw)
 	rec.ContentNormSHA256 = rec.ContentSHA256
 	rec.ContentSnippet = snippet(string(raw))
+	rec.FullExecLine = string(raw)
 	rec.ExecTarget = logical
 	rec.ExecTargetSHA256 = rec.ContentSHA256
 
@@ -572,7 +565,7 @@ func (m *Module) collectAnacrontab(ctx context.Context, logical string, emit fun
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -596,8 +589,7 @@ func (m *Module) collectAnacrontab(ctx context.Context, logical string, emit fun
 		}, nil))
 		return nil
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return nil

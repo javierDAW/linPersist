@@ -10,7 +10,6 @@
 package sudoers
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -77,14 +76,55 @@ func (m *Module) SiteClasses() []string {
 	return []string{"sudoers"}
 }
 
-// Collect walks /etc/sudoers and /etc/sudoers.d/*.
-func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
-	var errs []error
-	if err := m.collectFile(ctx, "/etc/sudoers", emit); err != nil {
-		errs = append(errs, err)
+// include is one file or directory still to be read.
+type include struct {
+	path string
+	dir  bool
+}
+
+// walk is the state of one Collect call.
+type walk struct {
+	queue []include
+	seen  map[string]bool
+	emit  func(core.Record)
+}
+
+// follow queues the target of an include directive found in file from.
+// Paths with %h (host name) are left out: the record of the directive itself
+// is already emitted.
+func (w *walk) follow(from, rawLine string) {
+	kw, path, ok := includeDirective(strings.TrimSpace(rawLine))
+	if !ok || path == "" || strings.Contains(path, "%") {
+		return
 	}
-	if err := m.collectDir(ctx, "/etc/sudoers.d", emit); err != nil {
-		errs = append(errs, err)
+	path = strings.ReplaceAll(path, `\ `, " ")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(from), path)
+	}
+	w.queue = append(w.queue, include{path: filepath.Clean(path), dir: kw == "includedir"})
+}
+
+// Collect walks /etc/sudoers, every file it includes, and /etc/sudoers.d/*.
+func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
+	w := &walk{seen: map[string]bool{}, emit: emit}
+	w.queue = []include{{path: "/etc/sudoers"}, {path: "/etc/sudoers.d", dir: true}}
+	var errs []error
+	// Includes met along the way are appended to the queue, so a policy
+	// parked outside /etc/sudoers.d is read as well.
+	for len(w.queue) > 0 {
+		next := w.queue[0]
+		w.queue = w.queue[1:]
+		if w.seen[next.path] {
+			continue
+		}
+		w.seen[next.path] = true
+		collect := m.collectFile
+		if next.dir {
+			collect = m.collectDir
+		}
+		if err := collect(ctx, next.path, w); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -96,12 +136,12 @@ func (m *Module) resolve(logical string) string {
 	return filepath.Join(m.opts.Root, logical)
 }
 
-func (m *Module) collectFile(ctx context.Context, logical string, emit func(core.Record)) error {
+func (m *Module) collectFile(ctx context.Context, logical string, w *walk) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -111,11 +151,11 @@ func (m *Module) collectFile(ctx context.Context, logical string, emit func(core
 	if !info.Mode().IsRegular() {
 		return nil
 	}
-	m.processFile(ctx, logical, real, info, emit)
+	m.processFile(ctx, logical, real, info, w)
 	return nil
 }
 
-func (m *Module) collectDir(ctx context.Context, logicalDir string, emit func(core.Record)) error {
+func (m *Module) collectDir(ctx context.Context, logicalDir string, w *walk) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -132,33 +172,34 @@ func (m *Module) collectDir(ctx context.Context, logicalDir string, emit func(co
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipDirEntry(name) {
+		if core.SkipDirEntry(name) || strings.HasSuffix(name, ".bak") {
 			continue
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		m.processFile(ctx, logical, real, info, emit)
+		w.seen[logical] = true
+		m.processFile(ctx, logical, real, info, w)
 	}
 	return nil
 }
 
-func (m *Module) processFile(ctx context.Context, logical, real string, info os.FileInfo, emit func(core.Record)) {
+func (m *Module) processFile(ctx context.Context, logical, real string, info os.FileInfo, w *walk) {
 	if info.Size() > m.opts.MaxFileSize {
-		emit(m.envelopeRecord(logical, info, []core.RecordError{
+		w.emit(m.envelopeRecord(logical, info, []core.RecordError{
 			{Field: "content_sha256", Code: "SIZE_LIMIT"},
 		}))
 		return
 	}
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
-		emit(m.envelopeRecord(logical, info, []core.RecordError{
+		w.emit(m.envelopeRecord(logical, info, []core.RecordError{
 			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
 		}))
 		return
@@ -167,18 +208,18 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 		return
 	}
 
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
+	for _, rawLine := range logicalLines(raw) {
 		if ctx.Err() != nil {
 			return
 		}
-		rawLine := sc.Text()
 		pl := parseLine(rawLine)
 		if pl.kind == lineEmpty {
 			continue
 		}
-		emit(m.recordFromLine(logical, info, pl))
+		if pl.kind == lineInclude {
+			w.follow(logical, rawLine)
+		}
+		w.emit(m.recordFromLine(logical, info, pl))
 	}
 }
 
@@ -200,13 +241,16 @@ func (m *Module) recordFromLine(logical string, info os.FileInfo, pl parsedLine)
 	case lineInclude:
 		signals = append(signals, core.SignalSudoersIncludeDirective)
 	case lineAlias, lineDefaults, lineUserSpec:
-		if hasNoPasswd(pl.canon) {
+		if authenticateDisabled(pl) {
+			signals = append(signals, core.SignalSudoersAuthenticateDisabled)
+		}
+		if hasNoPasswd(pl) {
 			signals = append(signals, core.SignalSudoersNoPasswd)
-			if nopasswdGtfobin(pl.canon) {
+			if nopasswdGtfobin(pl) {
 				signals = append(signals, core.SignalSudoersNopasswdGtfobin)
 			}
 		}
-		if hasAllCommands(pl.canon) {
+		if hasAllCommands(pl) {
 			signals = append(signals, core.SignalSudoersAllCommands)
 		}
 	}
@@ -255,21 +299,6 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 func isSystemPath(p string) bool {
 	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
 		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func skipDirEntry(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
 			return true
 		}
 	}

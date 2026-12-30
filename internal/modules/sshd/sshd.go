@@ -11,7 +11,6 @@
 package sshd
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -77,14 +76,39 @@ func (m *Module) SiteClasses() []string {
 	return []string{"sshd.config"}
 }
 
-// Collect walks /etc/ssh/sshd_config and /etc/ssh/sshd_config.d/*.
+// Collect walks /etc/ssh/sshd_config, /etc/ssh/sshd_config.d/*, and every
+// file an Include directive names.
 func (m *Module) Collect(ctx context.Context, emit func(core.Record)) error {
 	var errs []error
-	if err := m.collectFile(ctx, "/etc/ssh/sshd_config", emit); err != nil {
+	seen := map[string]bool{}
+	var includes []string
+	tracked := func(rec core.Record) {
+		seen[rec.Locus] = true
+		emit(rec)
+	}
+	if err := m.collectFile(ctx, "/etc/ssh/sshd_config", &includes, tracked); err != nil {
 		errs = append(errs, err)
 	}
-	if err := m.collectDir(ctx, "/etc/ssh/sshd_config.d", emit); err != nil {
+	if err := m.collectDir(ctx, "/etc/ssh/sshd_config.d", &includes, tracked); err != nil {
 		errs = append(errs, err)
+	}
+	for len(includes) > 0 {
+		pat := includes[0]
+		includes = includes[1:]
+		if !filepath.IsAbs(pat) {
+			pat = filepath.Join("/etc/ssh", pat) // sshd_config(5)
+		}
+		hits, _ := filepath.Glob(m.resolve(pat))
+		for _, h := range hits {
+			logical := "/" + strings.TrimPrefix(strings.TrimPrefix(h, m.opts.Root), "/")
+			if seen[logical] {
+				continue
+			}
+			seen[logical] = true
+			if err := m.collectFile(ctx, logical, &includes, tracked); err != nil {
+				errs = append(errs, err)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -96,12 +120,12 @@ func (m *Module) resolve(logical string) string {
 	return filepath.Join(m.opts.Root, logical)
 }
 
-func (m *Module) collectFile(ctx context.Context, logical string, emit func(core.Record)) error {
+func (m *Module) collectFile(ctx context.Context, logical string, includes *[]string, emit func(core.Record)) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	real := m.resolve(logical)
-	info, err := os.Lstat(real)
+	info, err := core.StatLocus(real)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -111,11 +135,11 @@ func (m *Module) collectFile(ctx context.Context, logical string, emit func(core
 	if !info.Mode().IsRegular() {
 		return nil
 	}
-	m.processFile(ctx, logical, real, info, emit)
+	m.processFile(ctx, logical, real, info, includes, emit)
 	return nil
 }
 
-func (m *Module) collectDir(ctx context.Context, logicalDir string, emit func(core.Record)) error {
+func (m *Module) collectDir(ctx context.Context, logicalDir string, includes *[]string, emit func(core.Record)) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -132,7 +156,7 @@ func (m *Module) collectDir(ctx context.Context, logicalDir string, emit func(co
 			return ctx.Err()
 		}
 		name := e.Name()
-		if skipDirEntry(name) {
+		if core.SkipDirEntry(name) {
 			continue
 		}
 		if !strings.HasSuffix(name, ".conf") {
@@ -140,19 +164,19 @@ func (m *Module) collectDir(ctx context.Context, logicalDir string, emit func(co
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		m.processFile(ctx, logical, real, info, emit)
+		m.processFile(ctx, logical, real, info, includes, emit)
 	}
 	return nil
 }
 
-func (m *Module) processFile(ctx context.Context, logical, real string, info os.FileInfo, emit func(core.Record)) {
+func (m *Module) processFile(ctx context.Context, logical, real string, info os.FileInfo, includes *[]string, emit func(core.Record)) {
 	if info.Size() > m.opts.MaxFileSize {
 		emit(m.envelopeRecord(logical, info, []core.RecordError{
 			{Field: "content_sha256", Code: "SIZE_LIMIT"},
@@ -174,8 +198,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	// Each file is parsed standalone; no Match context carries between
 	// /etc/ssh/sshd_config and drop-in files.
 	currentMatch := ""
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc := core.NewLineScanner(raw)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return
@@ -188,6 +211,9 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 			currentMatch = canonicalMatchLine(pl.matchRaw)
 			emit(m.recordFromMatch(logical, info, pl, currentMatch))
 		case lineDirective:
+			if strings.EqualFold(pl.keyword, "Include") {
+				*includes = append(*includes, directiveArgs(pl.value)...)
+			}
 			emit(m.recordFromDirective(logical, info, pl, currentMatch))
 		}
 	}
@@ -228,6 +254,7 @@ func (m *Module) recordFromDirective(logical string, info os.FileInfo, pl parsed
 	}
 	if et := directiveExecTarget(pl.keyword, pl.value); et != "" {
 		rec.ExecTarget = et
+		rec.FullExecLine = strings.Join(directiveCommand(pl.keyword, pl.value), " ")
 		if strings.HasPrefix(et, "/") {
 			if sum, ok := core.HashFileCapped(m.resolve(et), m.opts.MaxFileSize); ok {
 				rec.ExecTargetSHA256 = sum
@@ -307,21 +334,6 @@ func (m *Module) execTargetSignals(target string) []string {
 func isSystemPath(p string) bool {
 	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
 		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func skipDirEntry(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
 			return true
 		}
 	}

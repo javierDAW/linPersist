@@ -364,5 +364,7 @@ members.
 | Q3 row count balloons after tagging              | over-fragmented peer-groups; coarsen tag values or drop a dimension          |
 | Q3 row count drops to zero after tagging         | every peer-group fell below `peer_hosts > 2`; tag too narrow for fleet size  |
 | Agent exits with code 2 and prints Usage         | flag parsing failed; the error line above the Usage explains why             |
-| NDJSON has zero records                          | run with `--log-level debug 2>>/tmp/lp.log`; per-module errors land in errors[] |
+| NDJSON has zero records                          | run with `--log-level debug 2>>/tmp/lp.log`; module failures also appear as `agent.collection` records |
+| Agent exits with code 1                          | the output could not be written or the run failed; do not trust the partial file |
+| `site_class: agent.collection` records           | that module did not finish on that host; its `errors[]` says why             |
 | `permission denied` reading `/etc/foo`           | run as root; the agent does not invoke any escalation primitives             |

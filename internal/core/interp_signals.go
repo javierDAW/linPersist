@@ -10,7 +10,7 @@ import "strings"
 var scriptInterpreters = map[string]bool{
 	"sh": true, "bash": true, "dash": true, "zsh": true, "ash": true, "ksh": true,
 	"python": true, "python2": true, "python3": true,
-	"perl": true, "ruby": true, "php": true, "node": true, "lua": true,
+	"perl": true, "ruby": true, "php": true, "node": true, "nodejs": true, "lua": true,
 	"awk": true, "gawk": true,
 }
 
@@ -29,15 +29,12 @@ var scriptInterpreters = map[string]bool{
 // and the integrity check (the sink/module VerifyPath) key on, so a
 // packaged interpreter running an orphan OR an owned-but-tampered script
 // is no longer invisible behind the owned interpreter exec_target.
+//
+// Leading exec wrappers (env, nice, timeout, sudo...) are looked through, and
+// versioned interpreter names (python3.11, perl5.36) are recognized.
 func InterpreterScriptArg(cmd []string) (string, bool) {
-	if len(cmd) < 2 {
-		return "", false
-	}
-	base := cmd[0]
-	if i := strings.LastIndexByte(base, '/'); i >= 0 {
-		base = base[i+1:]
-	}
-	if !scriptInterpreters[base] {
+	cmd = stripWrappers(cmd)
+	if len(cmd) < 2 || !isScriptInterpreter(base(cmd[0])) {
 		return "", false
 	}
 	for _, arg := range cmd[1:] {
@@ -54,6 +51,12 @@ func InterpreterScriptArg(cmd []string) (string, bool) {
 		return arg, true
 	}
 	return "", false
+}
+
+// isScriptInterpreter matches an interpreter basename, ignoring a trailing
+// version ("python3.11" -> "python", "php8.2" -> "php").
+func isScriptInterpreter(name string) bool {
+	return scriptInterpreters[name] || scriptInterpreters[strings.TrimRight(name, "0123456789.")]
 }
 
 // InterpreterScriptOrphan reports whether cmd is a packaged interpreter

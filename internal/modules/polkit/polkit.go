@@ -136,7 +136,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if skipName(name) {
+		if core.IsPackagingLeftover(name) {
 			continue
 		}
 		if !strings.HasSuffix(name, ".rules") {
@@ -144,7 +144,7 @@ func (m *Module) walkDir(ctx context.Context, logicalDir string, emit func(core.
 		}
 		logical := filepath.Join(logicalDir, name)
 		real := filepath.Join(realDir, name)
-		info, err := os.Lstat(real)
+		info, err := core.StatLocus(real)
 		if err != nil {
 			continue
 		}
@@ -235,20 +235,6 @@ func (m *Module) baseSignals(info os.FileInfo) []string {
 		}
 	}
 	return out
-}
-func skipName(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	if strings.HasSuffix(name, "~") {
-		return true
-	}
-	for _, frag := range []string{".dpkg-", ".rpmsave", ".rpmnew", ".bak"} {
-		if strings.Contains(name, frag) {
-			return true
-		}
-	}
-	return false
 }
 
 func snippet(s string) string {

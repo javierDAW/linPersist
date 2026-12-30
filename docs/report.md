@@ -104,7 +104,8 @@ Records on different hosts whose `exec_target_sha256` matches but
 whose persistence text differs. Identical payload, polymorphic
 persistence — the lateral-movement / worm signal. Filtered to
 `2 ≤ hosts < 10% of fleet` to skip both singletons (Q1 turf) and
-baseline binaries.
+baseline binaries. Below 30 hosts the upper limit is not applied, because
+10% of a small fleet leaves no room for two hosts.
 
 ### Q7 · Implant roll-call (`Q7`)
 
@@ -157,6 +158,13 @@ For fleets larger than ~10k hosts, prefer the DuckDB cookbook
 (`tools/stack_demo.sql`); columnar processing scales better past
 that point.
 
+## Incomplete collection
+
+Hosts where a module did not finish are listed in a banner, with the module
+and the reason. An empty query is not evidence of a clean host for those
+modules. In `-diff` mode the same warning marks differences that may come
+from the failed run and not from a change on the host.
+
 ## Output format
 
 ### HTML
@@ -166,7 +174,10 @@ JavaScript in `<script>`, chart data rendered server-side as HTML +
 CSS (no canvas, no SVG library). Dark and light themes via
 `prefers-color-scheme`.
 
-The HTML is safe to commit to a triage-evidence repository: it is
+Reports written with `-o` are created with mode 0600, since they describe
+where a host is weak. `-o` refuses to overwrite one of the input files.
+
+The HTML is suited to a triage-evidence repository: it is
 deterministic given the same input NDJSON and timestamp, diff-able
 between collection runs (`git diff` between two reports surfaces
 fleet drift directly).
