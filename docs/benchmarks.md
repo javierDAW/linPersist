@@ -1,49 +1,44 @@
 # Report scaling benchmarks
 
-`linpersist-report` (fleet mode) loads the entire fleet's NDJSON into one
-in-RAM `[]core.Record` and runs the twelve queries over it. The query
-*outputs* aggregate, but the working set does not stream — so resident
-memory grows with total record count and some queries (LFA stacking,
-cross-host joins) are super-linear in wall time. This is the measured
-ceiling and the Go-vs-DuckDB crossover.
+`linpersist-report` (fleet mode) loads the whole fleet's NDJSON into one
+in-RAM `[]core.Record` and runs the twelve queries over it. Memory grows
+with the total record count, and that sets the ceiling.
 
 ## Method
 
-Synthetic fleets were fanned out from one real booted-host capture
-(`lab-nspawn/out/round-1/lab-r1-h01.ndjson`, 1,117 records/host) by
-replicating it N times with rewritten `host_id` / `hostname_hash`. The
-report was run with `/usr/bin/time -v` (text format) on a WSL2 dev box.
-The per-host record count (1,117) is representative of a real server;
-lighter hosts shift the absolute numbers down but not the shape.
+Synthetic fleets built from one real capture (Ubuntu 24.04): 1,117 of its
+records, copied N times with a rewritten `host_id` and `hostname_hash`.
+Text format, `/usr/bin/time`, one run each, WSL2 with 7 GB RAM and 12
+threads, Go 1.27.5, December 2026. Identical hosts are the easy case for
+stacking: a mixed fleet has more distinct hashes. A host can also carry more
+records than this; the capture itself had 2,559.
 
 ## Results
 
-| Hosts | Records | Wall clock | Max RSS |
-|------:|--------:|-----------:|--------:|
-| 100   | 111,700 | ~10 s      | ~0.30 GB |
-| 1,000 | 1,117,000 | ~3 min 50 s | ~3.2 GB |
+| Path | Hosts | Records | Wall clock | Max RSS |
+|---|------:|--------:|-----------:|--------:|
+| Go report | 100 | 111,700 | 2 s | 0.4 GB |
+| Go report | 1,000 | 1,117,000 | 22 s | 3.9 GB |
+| DuckDB (`tools/ingest.sh`) | 1,000 | 1,117,000 | 7 s | 2.0 GB |
 
-Scaling shape (100 → 1,000, a 10× record increase):
-- **Memory: ~linear** (0.30 → 3.2 GB, ≈10.8×).
-- **Wall time: super-linear** (~10 s → ~230 s, ≈23×).
+Go memory and time both grow about tenfold for ten times the records, so
+10,000 hosts would need about 39 GB (extrapolated, not run).
 
-Extrapolation (not run — it would OOM the box): **~10,000 hosts ≈ 32 GB
-RSS and tens of minutes of wall time**, beyond a typical analyst box.
+Earlier versions took close to 4 minutes for 1,000 hosts on a different
+capture. Do not compare the two runs number by number.
 
-## Practical ceiling & crossover
+## Practical ceiling and crossover
 
-- **Go report: usable to ~1,000 hosts** (3.2 GB / ~4 min is the edge of
-  comfortable on a 16 GB box). The binary prints a `WARNING` at/over
-  1,000 hosts pointing at the DuckDB path.
-- **DuckDB companion (`tools/ingest.sh`, `tools/stack_demo.sql`):** the
-  route for tens of thousands of hosts — columnar, spills to disk, does
-  not hold the fleet in RAM. Bundle the `duckdb` CLI in the engagement
-  kit for fleets past ~1k hosts.
+- **Go report: about 1,000 hosts** on a 16 GB machine. The binary prints a
+  `WARNING` from 1,000 hosts on and points to the DuckDB path.
+- **DuckDB (`tools/ingest.sh`, `tools/stack_demo.sql`)** for larger fleets.
+  It is columnar and can spill to disk. Bundle the `duckdb` CLI in the
+  engagement kit for them. Not measured past 1,000 hosts.
 
 ## If you need the Go report past the ceiling
 
-There is no need to fix the super-linear queries for the supported range;
-past it the columnar path is the right tool. If a future need arises, the
+Within the supported range there is nothing to fix; past it the columnar
+path is the right tool. If a future need arises, the
 two levers are (a) stream/shard the load by `os_id` cohort and merge query
 outputs, and (b) replace the per-query full scans with a single grouped
 pass. Neither is on the roadmap while DuckDB covers the large-fleet case.

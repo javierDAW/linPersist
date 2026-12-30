@@ -156,16 +156,15 @@ func main() {
 	disambiguateHosts(res.Records)
 
 	// Scale guard. The Go report holds the whole fleet in one in-RAM slice
-	// and some queries are super-linear, so it does NOT scale to the "tens
-	// of thousands" a columnar engine handles. Measured on a dev box:
-	// ~1k hosts ≈ 3.2 GB RSS / ~4 min wall; 100 hosts ≈ 0.3 GB / ~10 s
-	// (memory ~linear, wall-time super-linear). 10k would OOM a typical
-	// analyst box. Past the ceiling, point the operator at the DuckDB path.
+	// so it does NOT scale to the "tens of thousands" a columnar engine
+	// handles. Measured (docs/benchmarks.md): 1,000 hosts take 3.9 GB and
+	// 22 s, 100 hosts 0.4 GB and 2 s. 10k would OOM a typical analyst box.
+	// Past the ceiling, point the operator at the DuckDB path.
 	if hc := distinctHosts(res.Records); hc >= 1000 {
 		fmt.Fprintf(os.Stderr,
 			"linpersist-report: WARNING: %d hosts is at/over the Go report's practical ceiling "+
-				"(measured: ~1k hosts ≈ 3.2 GB RAM / ~4 min; ~100 hosts ≈ 0.3 GB / ~10 s — memory grows "+
-				"~linearly, wall-time super-linearly, so ~10k would OOM a typical box). For fleets this size "+
+				"(measured: 1,000 hosts ≈ 3.9 GB RAM / 22 s; memory grows with the record count, "+
+				"so 10,000 would not fit a typical box). For fleets this size "+
 				"use the DuckDB path: tools/ingest.sh %s\n", hc, input)
 	}
 
