@@ -307,7 +307,8 @@ func repointTarget(rec *Record, p Provenance, resolve func(string) string, targe
 // /bin/udevadm, a logrotate hook for an absent init script) and tmpfiles.d
 // entries copy skeleton files into place. A missing helper cannot run; the
 // moment someone creates it, it exists, no package owns it, and the record
-// is flagged again. Temp-directory targets are never excused.
+// is flagged again. Temp-directory targets are never excused. A script the
+// package itself generated is excused only while its content is intact.
 func SettleVendorRecord(rec *Record, p Provenance, resolve func(string) string) {
 	if p == nil || len(rec.Signals) == 0 {
 		return
@@ -315,20 +316,21 @@ func SettleVendorRecord(rec *Record, p Provenance, resolve func(string) string) 
 	if _, st := p.LookupPath(rec.Locus); st != PkgStatusOwned || len(VerifyTarget(p, rec.Locus)) > 0 {
 		return
 	}
-	dangling := false
+	benign := false
 	if strings.HasPrefix(rec.ExecTarget, "/") && !UnderTmp(rec.ExecTarget) {
 		real := rec.ExecTarget
 		if resolve != nil {
 			real = resolve(real)
 		}
 		info, err := os.Stat(real)
-		dangling = errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
+		benign = errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() ||
+			isGeneratedHelper(rec.ExecTarget, real)
 	}
 	kept := rec.Signals[:0:0]
 	for _, s := range rec.Signals {
 		switch {
 		case s == SignalTmpfilesWritesPersistence:
-		case dangling && (s == SignalNonPackagePath || s == SignalExecTargetOrphan):
+		case benign && (s == SignalNonPackagePath || s == SignalExecTargetOrphan):
 		default:
 			kept = append(kept, s)
 		}
