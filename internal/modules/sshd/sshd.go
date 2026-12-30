@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -186,7 +185,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -231,7 +230,7 @@ func (m *Module) recordFromMatch(logical string, info os.FileInfo, pl parsedLine
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(pl.raw),
 		ContentNormSHA256: core.HashHexString(canon),
-		ContentSnippet:    snippet(snippetMatch(pl.keyword, pl.matchRaw)),
+		ContentSnippet:    core.Snippet(snippetMatch(pl.keyword, pl.matchRaw)),
 	}
 	core.FillFileMeta(&rec, info)
 	signals := m.baseSignals(info, logical)
@@ -250,7 +249,7 @@ func (m *Module) recordFromDirective(logical string, info os.FileInfo, pl parsed
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(pl.raw),
 		ContentNormSHA256: core.HashHexString(canon),
-		ContentSnippet:    snippet(snippetDirective(pl.keyword, pl.value)),
+		ContentSnippet:    core.Snippet(snippetDirective(pl.keyword, pl.value)),
 	}
 	if et := directiveExecTarget(pl.keyword, pl.value); et != "" {
 		rec.ExecTarget = et
@@ -291,25 +290,7 @@ func (m *Module) envelopeRecord(logical string, info os.FileInfo, errs []core.Re
 	return rec
 }
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	mt := info.ModTime().UTC()
-	now := m.opts.Now()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 && isSystemPath(logical) {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), core.IsSystemPath(logical))
 }
 
 func (m *Module) execTargetSignals(target string) []string {
@@ -329,30 +310,4 @@ func (m *Module) execTargetSignals(target string) []string {
 		}
 	}
 	return out
-}
-
-func isSystemPath(p string) bool {
-	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }

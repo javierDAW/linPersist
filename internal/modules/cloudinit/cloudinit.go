@@ -45,7 +45,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -283,7 +282,7 @@ func (m *Module) processConfig(logical, real string, info os.FileInfo, emit func
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, siteClassConfig, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -294,7 +293,7 @@ func (m *Module) processConfig(logical, real string, info os.FileInfo, emit func
 		Locus:             logical,
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex(raw),
-		ContentSnippet:    snippet(string(raw)),
+		ContentSnippet:    core.Snippet(string(raw)),
 		FullExecLine:      cloudCommands(raw),
 	}
 	core.FillFileMeta(&rec, info)
@@ -316,7 +315,7 @@ func (m *Module) processScript(logical, real string, info os.FileInfo, emit func
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, siteClassScript, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -327,7 +326,7 @@ func (m *Module) processScript(logical, real string, info os.FileInfo, emit func
 		Locus:             logical,
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex(raw),
-		ContentSnippet:    snippet(string(raw)),
+		ContentSnippet:    core.Snippet(string(raw)),
 		FullExecLine:      string(raw),
 		ExecTarget:        logical,
 		ExecTargetSHA256:  core.HashHex(raw),
@@ -365,25 +364,7 @@ func (m *Module) envelopeRecord(logical string, info os.FileInfo, siteClass stri
 }
 
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	now := m.opts.Now()
-	mt := info.ModTime().UTC()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 && isSystemPath(logical) {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), isSystemPath(logical))
 }
 
 func isSystemPath(p string) bool {
@@ -393,24 +374,6 @@ func isSystemPath(p string) bool {
 		}
 	}
 	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }
 
 // cloudCommands renders bootcmd and runcmd as shell lines for the

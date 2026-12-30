@@ -251,7 +251,7 @@ func (m *Module) recordFor(logical string, info os.FileInfo, raw []byte) core.Re
 		Locus:             logical,
 		ContentSHA256:     sum,
 		ContentNormSHA256: sum,
-		ContentSnippet:    snippet(string(raw)),
+		ContentSnippet:    core.Snippet(string(raw)),
 		// The startup file IS the persistence target — the interpreter
 		// runs/imports it. ExecTarget=self lets provenance flag a planted
 		// file and the sink's package_file_tampered catch an in-place edit.
@@ -332,12 +332,4 @@ func pthHasCodeLine(raw []byte) bool {
 
 func isCodeLine(line string) bool {
 	return strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "import\t")
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
 }

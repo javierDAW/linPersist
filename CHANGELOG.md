@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- WSL's own systemd generators no longer raise `systemd_generator_unmanaged`.
+  They are recognized by the read-only `/init` that WSL mounts, not by name.
+
+### Changed
+- Helpers that were copied into most modules now live in `internal/core`.
+  Collected data does not change.
+
 ## [0.6.0] - 2026-12-30
 
 Before you upgrade: the first diff against a collection from an older version

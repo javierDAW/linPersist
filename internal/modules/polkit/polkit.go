@@ -26,7 +26,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -168,13 +167,13 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
 	if len(raw) == 0 {
 		rec := m.baseRecord(logical, info)
-		rec.Signals = appendUnique(rec.Signals, core.SignalEmptyFile)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalEmptyFile)
 		emit(rec)
 		return
 	}
@@ -182,12 +181,12 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	rec := m.baseRecord(logical, info)
 	rec.ContentSHA256 = core.HashHex(raw)
 	rec.ContentNormSHA256 = core.HashHex(canon)
-	rec.ContentSnippet = snippet(string(canon))
+	rec.ContentSnippet = core.Snippet(string(canon))
 	if containsToken(canon, "addAdminRule(") {
-		rec.Signals = appendUnique(rec.Signals, core.SignalPolkitAdminRule)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalPolkitAdminRule)
 	}
 	if containsToken(canon, "polkit.Result.YES") || containsToken(canon, "Result.YES") {
-		rec.Signals = appendUnique(rec.Signals, core.SignalPolkitYesConstant)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalPolkitYesConstant)
 	}
 	rec.Signals = core.DedupSignalsSorted(rec.Signals)
 	emit(rec)
@@ -216,51 +215,5 @@ func (m *Module) envelopeRecord(logical string, info os.FileInfo, errs []core.Re
 // be root-owned (the daemon refuses to honor others), so non_root_owner
 // here is a notable anomaly.
 func (m *Module) baseSignals(info os.FileInfo) []string {
-	var out []string
-	now := m.opts.Now()
-	mt := info.ModTime().UTC()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return "ENOENT"
-	case errors.Is(err, fs.ErrPermission):
-		return "EACCES"
-	default:
-		return "IO_ERROR"
-	}
-}
-
-func appendUnique(sigs []string, name string) []string {
-	for _, s := range sigs {
-		if s == name {
-			return sigs
-		}
-	}
-	return append(sigs, name)
+	return core.FileSignals(info, m.opts.Now(), true)
 }

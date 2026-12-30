@@ -246,7 +246,7 @@ func (m *Module) processFile(logical, real string, info os.FileInfo, emit func(c
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -267,7 +267,7 @@ func (m *Module) processFile(logical, real string, info os.FileInfo, emit func(c
 		Locus:             logical,
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex([]byte(canon)),
-		ContentSnippet:    snippet(canon),
+		ContentSnippet:    core.Snippet(canon),
 	}
 	if len(parseErrs) > 0 {
 		rec.Errors = parseErrs
@@ -370,22 +370,4 @@ func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
 		}
 	}
 	return out
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }

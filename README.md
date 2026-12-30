@@ -107,7 +107,8 @@ suits larger fleets, or your own SQL:
 | `linpersist-report` | 22 s | 3.9 GB |
 | DuckDB | 7 s | 2.0 GB |
 
-Plan on about 1,000 hosts as the limit for the Go report. The method is in
+Plan on about 1,000 hosts as the limit for the Go report. DuckDB handled 5,000
+in 46 seconds with 6 GB of memory. The method is in
 [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## What it covers

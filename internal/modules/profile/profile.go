@@ -26,7 +26,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -248,7 +247,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord(logical, info, siteClass, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -263,7 +262,7 @@ func (m *Module) processFile(ctx context.Context, logical, real string, info os.
 		Locus:             logical,
 		ContentSHA256:     core.HashHex(raw),
 		ContentNormSHA256: core.HashHex(canon),
-		ContentSnippet:    snippet(string(canon)),
+		ContentSnippet:    core.Snippet(string(canon)),
 		FullExecLine:      string(canon), // Tier-B behavioral scan over the full body
 	}
 	core.FillFileMeta(&rec, info)
@@ -395,25 +394,7 @@ func (m *Module) emitTrapsFromContent(logical string, raw []byte, info os.FileIn
 }
 
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	mt := info.ModTime().UTC()
-	now := m.opts.Now()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 && isSystemPath(logical) {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), core.IsSystemPath(logical))
 }
 
 // execTargetStatSignals emits stat-derived signals for a populated
@@ -448,30 +429,4 @@ func (m *Module) execTargetStatSignals(target string) []string {
 		}
 	}
 	return out
-}
-
-func isSystemPath(p string) bool {
-	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-func errnoCode(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }

@@ -29,7 +29,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -255,7 +254,7 @@ func (m *Module) collectSSHRCFile(ctx context.Context, logical string, emit func
 			return nil
 		}
 		emit(m.envelopeRecord("ssh.sshrc", logical, nil, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return nil
 	}
@@ -265,7 +264,7 @@ func (m *Module) collectSSHRCFile(ctx context.Context, logical string, emit func
 	body, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord("ssh.sshrc", logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return nil
 	}
@@ -276,7 +275,7 @@ func (m *Module) collectSSHRCFile(ctx context.Context, logical string, emit func
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(string(body)),
 		ContentNormSHA256: core.HashHexString(string(body)),
-		ContentSnippet:    snippet(string(body)),
+		ContentSnippet:    core.Snippet(string(body)),
 		FullExecLine:      string(body),
 	}
 	core.FillFileMeta(&rec, info)
@@ -379,7 +378,7 @@ func (m *Module) processAuthkeysFile(ctx context.Context, logical, real string, 
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeRecord("ssh.authkeys", logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
@@ -513,25 +512,7 @@ func (m *Module) envelopeRecord(siteClass, logical string, info os.FileInfo, err
 
 // baseSignals returns the per-file signals.
 func (m *Module) baseSignals(info os.FileInfo, logical string) []string {
-	var out []string
-	mt := info.ModTime().UTC()
-	now := m.opts.Now()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 && isSystemPath(logical) {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), core.IsSystemPath(logical))
 }
 
 // execTargetSignals derives signals from a forced-command path.
@@ -571,38 +552,4 @@ func (m *Module) targetMtimeRecent(target string) bool {
 	}
 	delta := m.opts.Now().Sub(info.ModTime().UTC())
 	return delta >= 0 && delta < 7*24*time.Hour
-}
-
-// isSystemPath returns true for paths under /etc, /usr, /lib, /bin,
-// /sbin where uid != 0 ownership is anomalous. /root and /home are
-// NOT system paths -- ownership on user homes is naturally non-root.
-func isSystemPath(p string) bool {
-	for _, prefix := range []string{"/etc/", "/usr/", "/lib/", "/bin/", "/sbin/"} {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-// errnoCode maps an os error to a short code for Record.Errors.
-func errnoCode(err error) string {
-	if errors.Is(err, core.ErrFileTooLarge) {
-		return "SIZE_LIMIT"
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return "ENOENT"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return "EACCES"
-	}
-	return "IO_ERROR"
 }

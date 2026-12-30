@@ -107,6 +107,18 @@ func loadSignalConstIndex(t *testing.T) map[string]string {
 	return out
 }
 
+// fileSignals returns the source of core.FileSignals: a module that calls it
+// emits every signal in there.
+func fileSignals(t *testing.T, root string) string {
+	t.Helper()
+	src := mustReadFile(t, filepath.Join(root, "internal", "core", "modhelpers.go"))
+	i := strings.Index(src, "func FileSignals(")
+	if i < 0 {
+		t.Fatal("core.FileSignals not found in modhelpers.go")
+	}
+	return src[i:]
+}
+
 // TestSignalEmissionPerCatalogEntry verifies that for every catalog
 // entry, every name in EmittedBy actually references the Signal*
 // identifier in code. Failure means the catalog declares a phantom
@@ -131,6 +143,9 @@ func TestSignalEmissionPerCatalogEntry(t *testing.T) {
 			} else {
 				src = readGoFiles(t, filepath.Join(root, "internal", "modules", emitter))
 				label = filepath.Join("internal/modules", emitter)
+				if strings.Contains(src, "core.FileSignals(") {
+					src += fileSignals(t, root)
+				}
 			}
 			if !strings.Contains(src, identifier) {
 				t.Errorf("catalog says %q is emitted by %q, but %s does not reference %s",

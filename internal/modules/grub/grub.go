@@ -33,7 +33,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jarmidaw/linpersist/internal/core"
@@ -162,13 +161,13 @@ func (m *Module) collectDefaultGrub(ctx context.Context, logical string, emit fu
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeConfigRecord(logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return nil
 	}
 	if len(raw) == 0 {
 		rec := m.baseConfigRecord(logical, info)
-		rec.Signals = appendUnique(rec.Signals, core.SignalEmptyFile)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalEmptyFile)
 		emit(rec)
 		return nil
 	}
@@ -192,12 +191,12 @@ func (m *Module) recordFromConfigEntry(logical string, info os.FileInfo, e Confi
 		Locus:             logical,
 		ContentSHA256:     core.HashHexString(e.Raw),
 		ContentNormSHA256: core.HashHexString(e.Canon),
-		ContentSnippet:    snippet(e.Canon),
+		ContentSnippet:    core.Snippet(e.Canon),
 	}
 	core.FillFileMeta(&rec, info)
 	rec.Signals = m.baseSignals(info)
 	if strings.HasPrefix(e.Key, "GRUB_CMDLINE_LINUX") && HasInitOverride(e.Value) {
-		rec.Signals = appendUnique(rec.Signals, core.SignalGrubCmdlineInit)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalGrubCmdlineInit)
 		rec.ExecTarget = ExtractInit(e.Value)
 		if rec.ExecTarget != "" {
 			if strings.HasPrefix(rec.ExecTarget, "/") {
@@ -205,11 +204,11 @@ func (m *Module) recordFromConfigEntry(logical string, info os.FileInfo, e Confi
 					rec.ExecTargetSHA256 = sum
 				}
 			}
-			if isInterpreterInTmp(rec.ExecTarget) {
-				rec.Signals = appendUnique(rec.Signals, core.SignalInterpreterInTmp)
+			if core.UnderTmp(rec.ExecTarget) {
+				rec.Signals = core.AppendUnique(rec.Signals, core.SignalInterpreterInTmp)
 			}
 			if !m.targetExists(rec.ExecTarget) {
-				rec.Signals = appendUnique(rec.Signals, core.SignalExecTargetOrphan)
+				rec.Signals = core.AppendUnique(rec.Signals, core.SignalExecTargetOrphan)
 			}
 		}
 	}
@@ -270,13 +269,13 @@ func (m *Module) processDropin(ctx context.Context, logical, real string, info o
 	raw, err := core.ReadFileCapped(real, m.opts.MaxFileSize)
 	if err != nil {
 		emit(m.envelopeDropinRecord(logical, info, []core.RecordError{
-			{Field: "content_sha256", Code: errnoCode(err), Msg: err.Error()},
+			{Field: "content_sha256", Code: core.ErrnoCode(err), Msg: err.Error()},
 		}))
 		return
 	}
 	if len(raw) == 0 {
 		rec := m.baseDropinRecord(logical, info)
-		rec.Signals = appendUnique(rec.Signals, core.SignalEmptyFile)
+		rec.Signals = core.AppendUnique(rec.Signals, core.SignalEmptyFile)
 		emit(rec)
 		return
 	}
@@ -284,7 +283,7 @@ func (m *Module) processDropin(ctx context.Context, logical, real string, info o
 	rec := m.baseDropinRecord(logical, info)
 	rec.ContentSHA256 = core.HashHex(raw)
 	rec.ContentNormSHA256 = core.HashHex(canon)
-	rec.ContentSnippet = snippet(string(canon))
+	rec.ContentSnippet = core.Snippet(string(canon))
 	// The grub.d script itself is the persistence target. grub-mkconfig
 	// runs it at grub.cfg generation time as the user invoking it
 	// (typically root).
@@ -335,25 +334,7 @@ func (m *Module) envelopeDropinRecord(logical string, info os.FileInfo, errs []c
 // baseSignals returns per-file signals: recent_mtime_*,
 // world_writable, non_root_owner.
 func (m *Module) baseSignals(info os.FileInfo) []string {
-	var out []string
-	now := m.opts.Now()
-	mt := info.ModTime().UTC()
-	delta := now.Sub(mt)
-	switch {
-	case delta >= 0 && delta < 7*24*time.Hour:
-		out = append(out, core.SignalRecentMtime7d)
-	case delta >= 7*24*time.Hour && delta < 30*24*time.Hour:
-		out = append(out, core.SignalRecentMtime30d)
-	}
-	if info.Mode().Perm()&0o002 != 0 {
-		out = append(out, core.SignalWorldWritable)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid != 0 {
-			out = append(out, core.SignalNonRootOwner)
-		}
-	}
-	return out
+	return core.FileSignals(info, m.opts.Now(), true)
 }
 
 // targetExists returns true iff the resolved path is a stat-able
@@ -364,41 +345,4 @@ func (m *Module) targetExists(target string) bool {
 	}
 	_, err := os.Stat(m.resolve(target))
 	return err == nil
-}
-
-func isInterpreterInTmp(target string) bool {
-	for _, p := range core.TmpDirs {
-		if strings.HasPrefix(target, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func snippet(s string) string {
-	const max = 256
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
-func errnoCode(err error) string {
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return "ENOENT"
-	case errors.Is(err, fs.ErrPermission):
-		return "EACCES"
-	default:
-		return "IO_ERROR"
-	}
-}
-
-func appendUnique(sigs []string, name string) []string {
-	for _, s := range sigs {
-		if s == name {
-			return sigs
-		}
-	}
-	return append(sigs, name)
 }
