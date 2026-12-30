@@ -42,10 +42,8 @@ sudo ./dist/linpersist-linux-amd64 --include-hostname > web-01.ndjson
 ./dist/linpersist-report-linux-amd64 -i fleet/ -o report.html
 ```
 
-Signed binaries are on the
-[releases page](https://github.com/javierDAW/linPersist/releases). The latest
-one, v0.5.0, is older than what this page describes: build from source to get
-the current version.
+Or download signed binaries from the
+[releases page](https://github.com/javierDAW/linPersist/releases).
 
 ## How it works
 
@@ -79,11 +77,7 @@ These are rows from the run shown at the top, shortened to fit:
 severity  host    site_class   locus                      exec_target              rule
 critical  web-04  passwd.user  /etc/passwd                /bin/bash                second_uid_zero_account
 high      web-04  cron.d       /etc/cron.d/cache-refresh  /var/tmp/.cache/sync.sh  payload_under_tmp_via_persistence
-high      web-01  udev         …/90-console-setup.rules   …/cached_setup_font.sh   udev_run_with_non_package
 ```
-
-The third row is a false alarm: Ubuntu's `console-setup` generates that script,
-so no package owns it. It repeats on all six hosts, which is how you recognize it.
 
 **Suggested order:**
 
@@ -149,8 +143,12 @@ on RHEL.
 - **A signal is not always an alert.** Some cases are meant to leave a lead for
   the analyst rather than match a rule. One imitates a legitimate service and is
   expected to leave no signal at all.
-- **These are containers.** They run no systemd and share the host's kernel. The
-  lab with booted systems has not been repeated on this version.
+- **Booted systems too.** Containers run no systemd, so the catalog was also run
+  on systems that boot with it, under `systemd-nspawn`: all of it on
+  Debian 12, a third of it on Rocky 9 and Arch. All 110 implants gave the
+  expected result. Clean Debian, Arch and Gentoo raised no alerts. Clean Rocky
+  raised only what `rpm -V` confirms: its cloud image ships an edited
+  `/etc/sudoers` and `cloud.cfg`. The kernel is still the host's.
 - **It has not run on a production fleet.** Expect false alarms from software the
   lab does not have, and measure them before you rely on severity alone.
 

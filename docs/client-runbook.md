@@ -17,7 +17,7 @@
 The consultoría operator handed you a tarball named like:
 
 ```
-linpersist-v0.5.0-engagement-kit.tar.gz
+linpersist-v0.6.0-engagement-kit.tar.gz
 ```
 
 Inside (`tar tzf <kit>` to inspect):
@@ -320,7 +320,7 @@ hook to clean up.
 El operador de consultoría te ha entregado un tarball con nombre tipo:
 
 ```
-linpersist-v0.5.0-engagement-kit.tar.gz
+linpersist-v0.6.0-engagement-kit.tar.gz
 ```
 
 Dentro contiene los dos binarios (agente + herramienta de análisis), este

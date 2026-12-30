@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+Before you upgrade: the first diff against a collection from an older version
+is noisy, so take a new baseline.
+
 ### Added
 - Records with `site_class: "agent.collection"` when a module panics, times
   out or cannot read what it needs. Before, the only trace was the agent's
@@ -55,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as removed.
 
 ### Fixed
+- The two scripts that Ubuntu and Debian's `console-setup` generates no longer
+  raise `udev_run_with_non_package`. Any line that `setupcon` would not write
+  brings the alert back.
 - A trojaned package file reached through a symlinked directory was not
   reported as tampered (`/usr/lib64/security/pam_unix.so` on Arch).
 - False alarms on clean hosts, found by running the lab catalog on seven
