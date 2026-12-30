@@ -1,0 +1,648 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 418" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Lab validation: 512 of 512 applicable implants left the expected signals</title>
+<desc id="d">Applicable implants with the expected signals, per distribution: Arch 74 of 74, Amazon Linux 2 73 of 73, Debian 12 76 of 76, Ubuntu 22.04 76 of 76, RHEL 9 73 of 73, Amazon Linux 2023 72 of 72, Alpine 68 of 68. Clean images of all seven raised no rule.</desc>
+<style>
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@keyframes w{0%{fill:#46586b}4%{fill:#eaeef2}9%,100%{fill:#e76624}}.d{fill:#e76624}
+.c0{animation:w 10s linear 0.0s infinite}
+.c1{animation:w 10s linear 0.04s infinite}
+.c2{animation:w 10s linear 0.09s infinite}
+.c3{animation:w 10s linear 0.14s infinite}
+.c4{animation:w 10s linear 0.18s infinite}
+.c5{animation:w 10s linear 0.22s infinite}
+.c6{animation:w 10s linear 0.27s infinite}
+.c7{animation:w 10s linear 0.32s infinite}
+.c8{animation:w 10s linear 0.36s infinite}
+.c9{animation:w 10s linear 0.4s infinite}
+.c10{animation:w 10s linear 0.45s infinite}
+.c11{animation:w 10s linear 0.49s infinite}
+.c12{animation:w 10s linear 0.54s infinite}
+.c13{animation:w 10s linear 0.58s infinite}
+.c14{animation:w 10s linear 0.63s infinite}
+.c15{animation:w 10s linear 0.67s infinite}
+.c16{animation:w 10s linear 0.72s infinite}
+.c17{animation:w 10s linear 0.77s infinite}
+.c18{animation:w 10s linear 0.81s infinite}
+.c19{animation:w 10s linear 0.85s infinite}
+.c20{animation:w 10s linear 0.9s infinite}
+.c21{animation:w 10s linear 0.94s infinite}
+.c22{animation:w 10s linear 0.99s infinite}
+.c23{animation:w 10s linear 1.03s infinite}
+.c24{animation:w 10s linear 1.08s infinite}
+.c25{animation:w 10s linear 1.12s infinite}
+.c26{animation:w 10s linear 1.17s infinite}
+.c27{animation:w 10s linear 1.21s infinite}
+.c28{animation:w 10s linear 1.26s infinite}
+.c29{animation:w 10s linear 1.3s infinite}
+.c30{animation:w 10s linear 1.35s infinite}
+.c31{animation:w 10s linear 1.4s infinite}
+.c32{animation:w 10s linear 1.44s infinite}
+.c33{animation:w 10s linear 1.48s infinite}
+.c34{animation:w 10s linear 1.53s infinite}
+.c35{animation:w 10s linear 1.57s infinite}
+.c36{animation:w 10s linear 1.62s infinite}
+.c37{animation:w 10s linear 1.67s infinite}
+.c38{animation:w 10s linear 1.71s infinite}
+.c39{animation:w 10s linear 1.75s infinite}
+.c40{animation:w 10s linear 1.8s infinite}
+.c41{animation:w 10s linear 1.84s infinite}
+.c42{animation:w 10s linear 1.89s infinite}
+.c43{animation:w 10s linear 1.93s infinite}
+.c44{animation:w 10s linear 1.98s infinite}
+.c45{animation:w 10s linear 2.02s infinite}
+.c46{animation:w 10s linear 2.07s infinite}
+.c47{animation:w 10s linear 2.11s infinite}
+.c48{animation:w 10s linear 2.16s infinite}
+.c49{animation:w 10s linear 2.21s infinite}
+.c50{animation:w 10s linear 2.25s infinite}
+.c51{animation:w 10s linear 2.29s infinite}
+.c52{animation:w 10s linear 2.34s infinite}
+.c53{animation:w 10s linear 2.38s infinite}
+.c54{animation:w 10s linear 2.43s infinite}
+.c55{animation:w 10s linear 2.48s infinite}
+.c56{animation:w 10s linear 2.52s infinite}
+.c57{animation:w 10s linear 2.56s infinite}
+.c58{animation:w 10s linear 2.61s infinite}
+.c59{animation:w 10s linear 2.65s infinite}
+.c60{animation:w 10s linear 2.7s infinite}
+.c61{animation:w 10s linear 2.75s infinite}
+.c62{animation:w 10s linear 2.79s infinite}
+.c63{animation:w 10s linear 2.83s infinite}
+.c64{animation:w 10s linear 2.88s infinite}
+.c65{animation:w 10s linear 2.92s infinite}
+.c66{animation:w 10s linear 2.97s infinite}
+.c67{animation:w 10s linear 3.01s infinite}
+.c68{animation:w 10s linear 3.06s infinite}
+.c69{animation:w 10s linear 3.1s infinite}
+.c70{animation:w 10s linear 3.15s infinite}
+.c71{animation:w 10s linear 3.19s infinite}
+.c72{animation:w 10s linear 3.24s infinite}
+.c73{animation:w 10s linear 3.28s infinite}
+.c74{animation:w 10s linear 3.33s infinite}
+.c75{animation:w 10s linear 3.38s infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.mv{display:none}}
+</style>
+<rect x="0" y="0" width="1020" height="418" rx="14" fill="#141a21" />
+<text x="40" y="46" font-size="21" fill="#eaeef2" font-weight="650">512 of 512 applicable implants gave the expected signals</text>
+<text x="40" y="72" font-size="14" fill="#9aa8b6">76 harmless implants in containers of 7 distributions. Each dot is one implant.</text>
+<text x="190" y="112" font-size="13" fill="#9aa8b6">implants</text>
+<text x="840" y="112" font-size="13" fill="#9aa8b6" text-anchor="end">as expected</text>
+<text x="980" y="112" font-size="13" fill="#9aa8b6" text-anchor="end">clean image</text>
+<text x="40" y="141" font-size="14" fill="#eaeef2">Arch</text>
+<circle class="d c0" cx="193.0" cy="136" r="2.9"/>
+<circle class="d c1" cx="200.6" cy="136" r="2.9"/>
+<circle class="d c2" cx="208.2" cy="136" r="2.9"/>
+<circle class="d c3" cx="215.8" cy="136" r="2.9"/>
+<circle class="d c4" cx="223.4" cy="136" r="2.9"/>
+<circle class="d c5" cx="231.0" cy="136" r="2.9"/>
+<circle class="d c6" cx="238.6" cy="136" r="2.9"/>
+<circle class="d c7" cx="246.2" cy="136" r="2.9"/>
+<circle class="d c8" cx="253.8" cy="136" r="2.9"/>
+<circle class="d c9" cx="261.4" cy="136" r="2.9"/>
+<circle class="d c10" cx="269.0" cy="136" r="2.9"/>
+<circle class="d c11" cx="276.6" cy="136" r="2.9"/>
+<circle class="d c12" cx="284.2" cy="136" r="2.9"/>
+<circle class="d c13" cx="291.8" cy="136" r="2.9"/>
+<circle class="d c14" cx="299.4" cy="136" r="2.9"/>
+<circle class="d c15" cx="307.0" cy="136" r="2.9"/>
+<circle class="d c16" cx="314.6" cy="136" r="2.9"/>
+<circle class="d c17" cx="322.2" cy="136" r="2.9"/>
+<circle class="d c18" cx="329.8" cy="136" r="2.9"/>
+<circle class="d c19" cx="337.4" cy="136" r="2.9"/>
+<circle class="d c20" cx="345.0" cy="136" r="2.9"/>
+<circle class="d c21" cx="352.6" cy="136" r="2.9"/>
+<circle class="d c22" cx="360.2" cy="136" r="2.9"/>
+<circle class="d c23" cx="367.8" cy="136" r="2.9"/>
+<circle class="d c24" cx="375.4" cy="136" r="2.9"/>
+<circle class="d c25" cx="383.0" cy="136" r="2.9"/>
+<circle class="d c26" cx="390.6" cy="136" r="2.9"/>
+<circle class="d c27" cx="398.2" cy="136" r="2.9"/>
+<circle class="d c28" cx="405.8" cy="136" r="2.9"/>
+<circle class="d c29" cx="413.4" cy="136" r="2.9"/>
+<circle class="d c30" cx="421.0" cy="136" r="2.9"/>
+<circle class="d c31" cx="428.6" cy="136" r="2.9"/>
+<circle class="d c32" cx="436.2" cy="136" r="2.9"/>
+<circle class="d c33" cx="443.8" cy="136" r="2.9"/>
+<circle class="d c34" cx="451.4" cy="136" r="2.9"/>
+<circle class="d c35" cx="459.0" cy="136" r="2.9"/>
+<circle class="d c36" cx="466.6" cy="136" r="2.9"/>
+<circle class="d c37" cx="474.2" cy="136" r="2.9"/>
+<circle class="d c38" cx="481.8" cy="136" r="2.9"/>
+<circle class="d c39" cx="489.4" cy="136" r="2.9"/>
+<circle class="d c40" cx="497.0" cy="136" r="2.9"/>
+<circle class="d c41" cx="504.6" cy="136" r="2.9"/>
+<circle class="d c42" cx="512.2" cy="136" r="2.9"/>
+<circle class="d c43" cx="519.8" cy="136" r="2.9"/>
+<circle class="d c44" cx="527.4" cy="136" r="2.9"/>
+<circle class="d c45" cx="535.0" cy="136" r="2.9"/>
+<circle class="d c46" cx="542.6" cy="136" r="2.9"/>
+<circle class="d c47" cx="550.2" cy="136" r="2.9"/>
+<circle class="d c48" cx="557.8" cy="136" r="2.9"/>
+<circle class="d c49" cx="565.4" cy="136" r="2.9"/>
+<circle class="d c50" cx="573.0" cy="136" r="2.9"/>
+<circle class="d c51" cx="580.6" cy="136" r="2.9"/>
+<circle class="d c52" cx="588.2" cy="136" r="2.9"/>
+<circle class="d c53" cx="595.8" cy="136" r="2.9"/>
+<circle class="d c54" cx="603.4" cy="136" r="2.9"/>
+<circle class="d c55" cx="611.0" cy="136" r="2.9"/>
+<circle class="d c56" cx="618.6" cy="136" r="2.9"/>
+<circle class="d c57" cx="626.2" cy="136" r="2.9"/>
+<circle class="d c58" cx="633.8" cy="136" r="2.9"/>
+<circle class="d c59" cx="641.4" cy="136" r="2.9"/>
+<circle class="d c60" cx="649.0" cy="136" r="2.9"/>
+<circle class="d c61" cx="656.6" cy="136" r="2.9"/>
+<circle class="d c62" cx="664.2" cy="136" r="2.9"/>
+<circle class="d c63" cx="671.8" cy="136" r="2.9"/>
+<circle class="d c64" cx="679.4" cy="136" r="2.9"/>
+<circle class="d c65" cx="687.0" cy="136" r="2.9"/>
+<circle class="d c66" cx="694.6" cy="136" r="2.9"/>
+<circle class="d c67" cx="702.2" cy="136" r="2.9"/>
+<circle class="d c68" cx="709.8" cy="136" r="2.9"/>
+<circle class="d c69" cx="717.4" cy="136" r="2.9"/>
+<circle class="d c70" cx="725.0" cy="136" r="2.9"/>
+<circle class="d c71" cx="732.6" cy="136" r="2.9"/>
+<circle class="d c72" cx="740.2" cy="136" r="2.9"/>
+<circle class="d c73" cx="747.8" cy="136" r="2.9"/>
+<circle cx="755.4" cy="136" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="763.0" cy="136" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<text x="840" y="141" font-size="14" fill="#eaeef2" text-anchor="end">74 / 74</text>
+<text x="980" y="141" font-size="14" fill="#eaeef2" text-anchor="end">0 alerts</text>
+<text x="40" y="175" font-size="14" fill="#eaeef2">Amazon Linux 2</text>
+<circle class="d c0" cx="193.0" cy="170" r="2.9"/>
+<circle class="d c1" cx="200.6" cy="170" r="2.9"/>
+<circle class="d c2" cx="208.2" cy="170" r="2.9"/>
+<circle class="d c3" cx="215.8" cy="170" r="2.9"/>
+<circle class="d c4" cx="223.4" cy="170" r="2.9"/>
+<circle class="d c5" cx="231.0" cy="170" r="2.9"/>
+<circle class="d c6" cx="238.6" cy="170" r="2.9"/>
+<circle class="d c7" cx="246.2" cy="170" r="2.9"/>
+<circle class="d c8" cx="253.8" cy="170" r="2.9"/>
+<circle class="d c9" cx="261.4" cy="170" r="2.9"/>
+<circle class="d c10" cx="269.0" cy="170" r="2.9"/>
+<circle class="d c11" cx="276.6" cy="170" r="2.9"/>
+<circle class="d c12" cx="284.2" cy="170" r="2.9"/>
+<circle class="d c13" cx="291.8" cy="170" r="2.9"/>
+<circle class="d c14" cx="299.4" cy="170" r="2.9"/>
+<circle class="d c15" cx="307.0" cy="170" r="2.9"/>
+<circle class="d c16" cx="314.6" cy="170" r="2.9"/>
+<circle class="d c17" cx="322.2" cy="170" r="2.9"/>
+<circle class="d c18" cx="329.8" cy="170" r="2.9"/>
+<circle class="d c19" cx="337.4" cy="170" r="2.9"/>
+<circle class="d c20" cx="345.0" cy="170" r="2.9"/>
+<circle class="d c21" cx="352.6" cy="170" r="2.9"/>
+<circle class="d c22" cx="360.2" cy="170" r="2.9"/>
+<circle class="d c23" cx="367.8" cy="170" r="2.9"/>
+<circle class="d c24" cx="375.4" cy="170" r="2.9"/>
+<circle class="d c25" cx="383.0" cy="170" r="2.9"/>
+<circle class="d c26" cx="390.6" cy="170" r="2.9"/>
+<circle class="d c27" cx="398.2" cy="170" r="2.9"/>
+<circle class="d c28" cx="405.8" cy="170" r="2.9"/>
+<circle class="d c29" cx="413.4" cy="170" r="2.9"/>
+<circle class="d c30" cx="421.0" cy="170" r="2.9"/>
+<circle class="d c31" cx="428.6" cy="170" r="2.9"/>
+<circle class="d c32" cx="436.2" cy="170" r="2.9"/>
+<circle class="d c33" cx="443.8" cy="170" r="2.9"/>
+<circle class="d c34" cx="451.4" cy="170" r="2.9"/>
+<circle class="d c35" cx="459.0" cy="170" r="2.9"/>
+<circle class="d c36" cx="466.6" cy="170" r="2.9"/>
+<circle class="d c37" cx="474.2" cy="170" r="2.9"/>
+<circle class="d c38" cx="481.8" cy="170" r="2.9"/>
+<circle class="d c39" cx="489.4" cy="170" r="2.9"/>
+<circle class="d c40" cx="497.0" cy="170" r="2.9"/>
+<circle class="d c41" cx="504.6" cy="170" r="2.9"/>
+<circle class="d c42" cx="512.2" cy="170" r="2.9"/>
+<circle class="d c43" cx="519.8" cy="170" r="2.9"/>
+<circle class="d c44" cx="527.4" cy="170" r="2.9"/>
+<circle class="d c45" cx="535.0" cy="170" r="2.9"/>
+<circle class="d c46" cx="542.6" cy="170" r="2.9"/>
+<circle class="d c47" cx="550.2" cy="170" r="2.9"/>
+<circle class="d c48" cx="557.8" cy="170" r="2.9"/>
+<circle class="d c49" cx="565.4" cy="170" r="2.9"/>
+<circle class="d c50" cx="573.0" cy="170" r="2.9"/>
+<circle class="d c51" cx="580.6" cy="170" r="2.9"/>
+<circle class="d c52" cx="588.2" cy="170" r="2.9"/>
+<circle class="d c53" cx="595.8" cy="170" r="2.9"/>
+<circle class="d c54" cx="603.4" cy="170" r="2.9"/>
+<circle class="d c55" cx="611.0" cy="170" r="2.9"/>
+<circle class="d c56" cx="618.6" cy="170" r="2.9"/>
+<circle class="d c57" cx="626.2" cy="170" r="2.9"/>
+<circle class="d c58" cx="633.8" cy="170" r="2.9"/>
+<circle class="d c59" cx="641.4" cy="170" r="2.9"/>
+<circle class="d c60" cx="649.0" cy="170" r="2.9"/>
+<circle class="d c61" cx="656.6" cy="170" r="2.9"/>
+<circle class="d c62" cx="664.2" cy="170" r="2.9"/>
+<circle class="d c63" cx="671.8" cy="170" r="2.9"/>
+<circle class="d c64" cx="679.4" cy="170" r="2.9"/>
+<circle class="d c65" cx="687.0" cy="170" r="2.9"/>
+<circle class="d c66" cx="694.6" cy="170" r="2.9"/>
+<circle class="d c67" cx="702.2" cy="170" r="2.9"/>
+<circle class="d c68" cx="709.8" cy="170" r="2.9"/>
+<circle class="d c69" cx="717.4" cy="170" r="2.9"/>
+<circle class="d c70" cx="725.0" cy="170" r="2.9"/>
+<circle class="d c71" cx="732.6" cy="170" r="2.9"/>
+<circle class="d c72" cx="740.2" cy="170" r="2.9"/>
+<circle cx="747.8" cy="170" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="755.4" cy="170" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="763.0" cy="170" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<text x="840" y="175" font-size="14" fill="#eaeef2" text-anchor="end">73 / 73</text>
+<text x="980" y="175" font-size="14" fill="#eaeef2" text-anchor="end">0 alerts</text>
+<text x="40" y="209" font-size="14" fill="#eaeef2">Debian 12</text>
+<circle class="d c0" cx="193.0" cy="204" r="2.9"/>
+<circle class="d c1" cx="200.6" cy="204" r="2.9"/>
+<circle class="d c2" cx="208.2" cy="204" r="2.9"/>
+<circle class="d c3" cx="215.8" cy="204" r="2.9"/>
+<circle class="d c4" cx="223.4" cy="204" r="2.9"/>
+<circle class="d c5" cx="231.0" cy="204" r="2.9"/>
+<circle class="d c6" cx="238.6" cy="204" r="2.9"/>
+<circle class="d c7" cx="246.2" cy="204" r="2.9"/>
+<circle class="d c8" cx="253.8" cy="204" r="2.9"/>
+<circle class="d c9" cx="261.4" cy="204" r="2.9"/>
+<circle class="d c10" cx="269.0" cy="204" r="2.9"/>
+<circle class="d c11" cx="276.6" cy="204" r="2.9"/>
+<circle class="d c12" cx="284.2" cy="204" r="2.9"/>
+<circle class="d c13" cx="291.8" cy="204" r="2.9"/>
+<circle class="d c14" cx="299.4" cy="204" r="2.9"/>
+<circle class="d c15" cx="307.0" cy="204" r="2.9"/>
+<circle class="d c16" cx="314.6" cy="204" r="2.9"/>
+<circle class="d c17" cx="322.2" cy="204" r="2.9"/>
+<circle class="d c18" cx="329.8" cy="204" r="2.9"/>
+<circle class="d c19" cx="337.4" cy="204" r="2.9"/>
+<circle class="d c20" cx="345.0" cy="204" r="2.9"/>
+<circle class="d c21" cx="352.6" cy="204" r="2.9"/>
+<circle class="d c22" cx="360.2" cy="204" r="2.9"/>
+<circle class="d c23" cx="367.8" cy="204" r="2.9"/>
+<circle class="d c24" cx="375.4" cy="204" r="2.9"/>
+<circle class="d c25" cx="383.0" cy="204" r="2.9"/>
+<circle class="d c26" cx="390.6" cy="204" r="2.9"/>
+<circle class="d c27" cx="398.2" cy="204" r="2.9"/>
+<circle class="d c28" cx="405.8" cy="204" r="2.9"/>
+<circle class="d c29" cx="413.4" cy="204" r="2.9"/>
+<circle class="d c30" cx="421.0" cy="204" r="2.9"/>
+<circle class="d c31" cx="428.6" cy="204" r="2.9"/>
+<circle class="d c32" cx="436.2" cy="204" r="2.9"/>
+<circle class="d c33" cx="443.8" cy="204" r="2.9"/>
+<circle class="d c34" cx="451.4" cy="204" r="2.9"/>
+<circle class="d c35" cx="459.0" cy="204" r="2.9"/>
+<circle class="d c36" cx="466.6" cy="204" r="2.9"/>
+<circle class="d c37" cx="474.2" cy="204" r="2.9"/>
+<circle class="d c38" cx="481.8" cy="204" r="2.9"/>
+<circle class="d c39" cx="489.4" cy="204" r="2.9"/>
+<circle class="d c40" cx="497.0" cy="204" r="2.9"/>
+<circle class="d c41" cx="504.6" cy="204" r="2.9"/>
+<circle class="d c42" cx="512.2" cy="204" r="2.9"/>
+<circle class="d c43" cx="519.8" cy="204" r="2.9"/>
+<circle class="d c44" cx="527.4" cy="204" r="2.9"/>
+<circle class="d c45" cx="535.0" cy="204" r="2.9"/>
+<circle class="d c46" cx="542.6" cy="204" r="2.9"/>
+<circle class="d c47" cx="550.2" cy="204" r="2.9"/>
+<circle class="d c48" cx="557.8" cy="204" r="2.9"/>
+<circle class="d c49" cx="565.4" cy="204" r="2.9"/>
+<circle class="d c50" cx="573.0" cy="204" r="2.9"/>
+<circle class="d c51" cx="580.6" cy="204" r="2.9"/>
+<circle class="d c52" cx="588.2" cy="204" r="2.9"/>
+<circle class="d c53" cx="595.8" cy="204" r="2.9"/>
+<circle class="d c54" cx="603.4" cy="204" r="2.9"/>
+<circle class="d c55" cx="611.0" cy="204" r="2.9"/>
+<circle class="d c56" cx="618.6" cy="204" r="2.9"/>
+<circle class="d c57" cx="626.2" cy="204" r="2.9"/>
+<circle class="d c58" cx="633.8" cy="204" r="2.9"/>
+<circle class="d c59" cx="641.4" cy="204" r="2.9"/>
+<circle class="d c60" cx="649.0" cy="204" r="2.9"/>
+<circle class="d c61" cx="656.6" cy="204" r="2.9"/>
+<circle class="d c62" cx="664.2" cy="204" r="2.9"/>
+<circle class="d c63" cx="671.8" cy="204" r="2.9"/>
+<circle class="d c64" cx="679.4" cy="204" r="2.9"/>
+<circle class="d c65" cx="687.0" cy="204" r="2.9"/>
+<circle class="d c66" cx="694.6" cy="204" r="2.9"/>
+<circle class="d c67" cx="702.2" cy="204" r="2.9"/>
+<circle class="d c68" cx="709.8" cy="204" r="2.9"/>
+<circle class="d c69" cx="717.4" cy="204" r="2.9"/>
+<circle class="d c70" cx="725.0" cy="204" r="2.9"/>
+<circle class="d c71" cx="732.6" cy="204" r="2.9"/>
+<circle class="d c72" cx="740.2" cy="204" r="2.9"/>
+<circle class="d c73" cx="747.8" cy="204" r="2.9"/>
+<circle class="d c74" cx="755.4" cy="204" r="2.9"/>
+<circle class="d c75" cx="763.0" cy="204" r="2.9"/>
+<text x="840" y="209" font-size="14" fill="#eaeef2" text-anchor="end">76 / 76</text>
+<text x="980" y="209" font-size="14" fill="#eaeef2" text-anchor="end">0 alerts</text>
+<text x="40" y="243" font-size="14" fill="#eaeef2">Ubuntu 22.04</text>
+<circle class="d c0" cx="193.0" cy="238" r="2.9"/>
+<circle class="d c1" cx="200.6" cy="238" r="2.9"/>
+<circle class="d c2" cx="208.2" cy="238" r="2.9"/>
+<circle class="d c3" cx="215.8" cy="238" r="2.9"/>
+<circle class="d c4" cx="223.4" cy="238" r="2.9"/>
+<circle class="d c5" cx="231.0" cy="238" r="2.9"/>
+<circle class="d c6" cx="238.6" cy="238" r="2.9"/>
+<circle class="d c7" cx="246.2" cy="238" r="2.9"/>
+<circle class="d c8" cx="253.8" cy="238" r="2.9"/>
+<circle class="d c9" cx="261.4" cy="238" r="2.9"/>
+<circle class="d c10" cx="269.0" cy="238" r="2.9"/>
+<circle class="d c11" cx="276.6" cy="238" r="2.9"/>
+<circle class="d c12" cx="284.2" cy="238" r="2.9"/>
+<circle class="d c13" cx="291.8" cy="238" r="2.9"/>
+<circle class="d c14" cx="299.4" cy="238" r="2.9"/>
+<circle class="d c15" cx="307.0" cy="238" r="2.9"/>
+<circle class="d c16" cx="314.6" cy="238" r="2.9"/>
+<circle class="d c17" cx="322.2" cy="238" r="2.9"/>
+<circle class="d c18" cx="329.8" cy="238" r="2.9"/>
+<circle class="d c19" cx="337.4" cy="238" r="2.9"/>
+<circle class="d c20" cx="345.0" cy="238" r="2.9"/>
+<circle class="d c21" cx="352.6" cy="238" r="2.9"/>
+<circle class="d c22" cx="360.2" cy="238" r="2.9"/>
+<circle class="d c23" cx="367.8" cy="238" r="2.9"/>
+<circle class="d c24" cx="375.4" cy="238" r="2.9"/>
+<circle class="d c25" cx="383.0" cy="238" r="2.9"/>
+<circle class="d c26" cx="390.6" cy="238" r="2.9"/>
+<circle class="d c27" cx="398.2" cy="238" r="2.9"/>
+<circle class="d c28" cx="405.8" cy="238" r="2.9"/>
+<circle class="d c29" cx="413.4" cy="238" r="2.9"/>
+<circle class="d c30" cx="421.0" cy="238" r="2.9"/>
+<circle class="d c31" cx="428.6" cy="238" r="2.9"/>
+<circle class="d c32" cx="436.2" cy="238" r="2.9"/>
+<circle class="d c33" cx="443.8" cy="238" r="2.9"/>
+<circle class="d c34" cx="451.4" cy="238" r="2.9"/>
+<circle class="d c35" cx="459.0" cy="238" r="2.9"/>
+<circle class="d c36" cx="466.6" cy="238" r="2.9"/>
+<circle class="d c37" cx="474.2" cy="238" r="2.9"/>
+<circle class="d c38" cx="481.8" cy="238" r="2.9"/>
+<circle class="d c39" cx="489.4" cy="238" r="2.9"/>
+<circle class="d c40" cx="497.0" cy="238" r="2.9"/>
+<circle class="d c41" cx="504.6" cy="238" r="2.9"/>
+<circle class="d c42" cx="512.2" cy="238" r="2.9"/>
+<circle class="d c43" cx="519.8" cy="238" r="2.9"/>
+<circle class="d c44" cx="527.4" cy="238" r="2.9"/>
+<circle class="d c45" cx="535.0" cy="238" r="2.9"/>
+<circle class="d c46" cx="542.6" cy="238" r="2.9"/>
+<circle class="d c47" cx="550.2" cy="238" r="2.9"/>
+<circle class="d c48" cx="557.8" cy="238" r="2.9"/>
+<circle class="d c49" cx="565.4" cy="238" r="2.9"/>
+<circle class="d c50" cx="573.0" cy="238" r="2.9"/>
+<circle class="d c51" cx="580.6" cy="238" r="2.9"/>
+<circle class="d c52" cx="588.2" cy="238" r="2.9"/>
+<circle class="d c53" cx="595.8" cy="238" r="2.9"/>
+<circle class="d c54" cx="603.4" cy="238" r="2.9"/>
+<circle class="d c55" cx="611.0" cy="238" r="2.9"/>
+<circle class="d c56" cx="618.6" cy="238" r="2.9"/>
+<circle class="d c57" cx="626.2" cy="238" r="2.9"/>
+<circle class="d c58" cx="633.8" cy="238" r="2.9"/>
+<circle class="d c59" cx="641.4" cy="238" r="2.9"/>
+<circle class="d c60" cx="649.0" cy="238" r="2.9"/>
+<circle class="d c61" cx="656.6" cy="238" r="2.9"/>
+<circle class="d c62" cx="664.2" cy="238" r="2.9"/>
+<circle class="d c63" cx="671.8" cy="238" r="2.9"/>
+<circle class="d c64" cx="679.4" cy="238" r="2.9"/>
+<circle class="d c65" cx="687.0" cy="238" r="2.9"/>
+<circle class="d c66" cx="694.6" cy="238" r="2.9"/>
+<circle class="d c67" cx="702.2" cy="238" r="2.9"/>
+<circle class="d c68" cx="709.8" cy="238" r="2.9"/>
+<circle class="d c69" cx="717.4" cy="238" r="2.9"/>
+<circle class="d c70" cx="725.0" cy="238" r="2.9"/>
+<circle class="d c71" cx="732.6" cy="238" r="2.9"/>
+<circle class="d c72" cx="740.2" cy="238" r="2.9"/>
+<circle class="d c73" cx="747.8" cy="238" r="2.9"/>
+<circle class="d c74" cx="755.4" cy="238" r="2.9"/>
+<circle class="d c75" cx="763.0" cy="238" r="2.9"/>
+<text x="840" y="243" font-size="14" fill="#eaeef2" text-anchor="end">76 / 76</text>
+<text x="980" y="243" font-size="14" fill="#eaeef2" text-anchor="end">0 alerts</text>
+<text x="40" y="277" font-size="14" fill="#eaeef2">RHEL 9</text>
+<circle class="d c0" cx="193.0" cy="272" r="2.9"/>
+<circle class="d c1" cx="200.6" cy="272" r="2.9"/>
+<circle class="d c2" cx="208.2" cy="272" r="2.9"/>
+<circle class="d c3" cx="215.8" cy="272" r="2.9"/>
+<circle class="d c4" cx="223.4" cy="272" r="2.9"/>
+<circle class="d c5" cx="231.0" cy="272" r="2.9"/>
+<circle class="d c6" cx="238.6" cy="272" r="2.9"/>
+<circle class="d c7" cx="246.2" cy="272" r="2.9"/>
+<circle class="d c8" cx="253.8" cy="272" r="2.9"/>
+<circle class="d c9" cx="261.4" cy="272" r="2.9"/>
+<circle class="d c10" cx="269.0" cy="272" r="2.9"/>
+<circle class="d c11" cx="276.6" cy="272" r="2.9"/>
+<circle class="d c12" cx="284.2" cy="272" r="2.9"/>
+<circle class="d c13" cx="291.8" cy="272" r="2.9"/>
+<circle class="d c14" cx="299.4" cy="272" r="2.9"/>
+<circle class="d c15" cx="307.0" cy="272" r="2.9"/>
+<circle class="d c16" cx="314.6" cy="272" r="2.9"/>
+<circle class="d c17" cx="322.2" cy="272" r="2.9"/>
+<circle class="d c18" cx="329.8" cy="272" r="2.9"/>
+<circle class="d c19" cx="337.4" cy="272" r="2.9"/>
+<circle class="d c20" cx="345.0" cy="272" r="2.9"/>
+<circle class="d c21" cx="352.6" cy="272" r="2.9"/>
+<circle class="d c22" cx="360.2" cy="272" r="2.9"/>
+<circle class="d c23" cx="367.8" cy="272" r="2.9"/>
+<circle class="d c24" cx="375.4" cy="272" r="2.9"/>
+<circle class="d c25" cx="383.0" cy="272" r="2.9"/>
+<circle class="d c26" cx="390.6" cy="272" r="2.9"/>
+<circle class="d c27" cx="398.2" cy="272" r="2.9"/>
+<circle class="d c28" cx="405.8" cy="272" r="2.9"/>
+<circle class="d c29" cx="413.4" cy="272" r="2.9"/>
+<circle class="d c30" cx="421.0" cy="272" r="2.9"/>
+<circle class="d c31" cx="428.6" cy="272" r="2.9"/>
+<circle class="d c32" cx="436.2" cy="272" r="2.9"/>
+<circle class="d c33" cx="443.8" cy="272" r="2.9"/>
+<circle class="d c34" cx="451.4" cy="272" r="2.9"/>
+<circle class="d c35" cx="459.0" cy="272" r="2.9"/>
+<circle class="d c36" cx="466.6" cy="272" r="2.9"/>
+<circle class="d c37" cx="474.2" cy="272" r="2.9"/>
+<circle class="d c38" cx="481.8" cy="272" r="2.9"/>
+<circle class="d c39" cx="489.4" cy="272" r="2.9"/>
+<circle class="d c40" cx="497.0" cy="272" r="2.9"/>
+<circle class="d c41" cx="504.6" cy="272" r="2.9"/>
+<circle class="d c42" cx="512.2" cy="272" r="2.9"/>
+<circle class="d c43" cx="519.8" cy="272" r="2.9"/>
+<circle class="d c44" cx="527.4" cy="272" r="2.9"/>
+<circle class="d c45" cx="535.0" cy="272" r="2.9"/>
+<circle class="d c46" cx="542.6" cy="272" r="2.9"/>
+<circle class="d c47" cx="550.2" cy="272" r="2.9"/>
+<circle class="d c48" cx="557.8" cy="272" r="2.9"/>
+<circle class="d c49" cx="565.4" cy="272" r="2.9"/>
+<circle class="d c50" cx="573.0" cy="272" r="2.9"/>
+<circle class="d c51" cx="580.6" cy="272" r="2.9"/>
+<circle class="d c52" cx="588.2" cy="272" r="2.9"/>
+<circle class="d c53" cx="595.8" cy="272" r="2.9"/>
+<circle class="d c54" cx="603.4" cy="272" r="2.9"/>
+<circle class="d c55" cx="611.0" cy="272" r="2.9"/>
+<circle class="d c56" cx="618.6" cy="272" r="2.9"/>
+<circle class="d c57" cx="626.2" cy="272" r="2.9"/>
+<circle class="d c58" cx="633.8" cy="272" r="2.9"/>
+<circle class="d c59" cx="641.4" cy="272" r="2.9"/>
+<circle class="d c60" cx="649.0" cy="272" r="2.9"/>
+<circle class="d c61" cx="656.6" cy="272" r="2.9"/>
+<circle class="d c62" cx="664.2" cy="272" r="2.9"/>
+<circle class="d c63" cx="671.8" cy="272" r="2.9"/>
+<circle class="d c64" cx="679.4" cy="272" r="2.9"/>
+<circle class="d c65" cx="687.0" cy="272" r="2.9"/>
+<circle class="d c66" cx="694.6" cy="272" r="2.9"/>
+<circle class="d c67" cx="702.2" cy="272" r="2.9"/>
+<circle class="d c68" cx="709.8" cy="272" r="2.9"/>
+<circle class="d c69" cx="717.4" cy="272" r="2.9"/>
+<circle class="d c70" cx="725.0" cy="272" r="2.9"/>
+<circle class="d c71" cx="732.6" cy="272" r="2.9"/>
+<circle class="d c72" cx="740.2" cy="272" r="2.9"/>
+<circle cx="747.8" cy="272" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="755.4" cy="272" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="763.0" cy="272" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<text x="840" y="277" font-size="14" fill="#eaeef2" text-anchor="end">73 / 73</text>
+<text x="980" y="277" font-size="14" fill="#eaeef2" text-anchor="end">0 alerts</text>
+<text x="40" y="311" font-size="14" fill="#eaeef2">Amazon Linux 2023</text>
+<circle class="d c0" cx="193.0" cy="306" r="2.9"/>
+<circle class="d c1" cx="200.6" cy="306" r="2.9"/>
+<circle class="d c2" cx="208.2" cy="306" r="2.9"/>
+<circle class="d c3" cx="215.8" cy="306" r="2.9"/>
+<circle class="d c4" cx="223.4" cy="306" r="2.9"/>
+<circle class="d c5" cx="231.0" cy="306" r="2.9"/>
+<circle class="d c6" cx="238.6" cy="306" r="2.9"/>
+<circle class="d c7" cx="246.2" cy="306" r="2.9"/>
+<circle class="d c8" cx="253.8" cy="306" r="2.9"/>
+<circle class="d c9" cx="261.4" cy="306" r="2.9"/>
+<circle class="d c10" cx="269.0" cy="306" r="2.9"/>
+<circle class="d c11" cx="276.6" cy="306" r="2.9"/>
+<circle class="d c12" cx="284.2" cy="306" r="2.9"/>
+<circle class="d c13" cx="291.8" cy="306" r="2.9"/>
+<circle class="d c14" cx="299.4" cy="306" r="2.9"/>
+<circle class="d c15" cx="307.0" cy="306" r="2.9"/>
+<circle class="d c16" cx="314.6" cy="306" r="2.9"/>
+<circle class="d c17" cx="322.2" cy="306" r="2.9"/>
+<circle class="d c18" cx="329.8" cy="306" r="2.9"/>
+<circle class="d c19" cx="337.4" cy="306" r="2.9"/>
+<circle class="d c20" cx="345.0" cy="306" r="2.9"/>
+<circle class="d c21" cx="352.6" cy="306" r="2.9"/>
+<circle class="d c22" cx="360.2" cy="306" r="2.9"/>
+<circle class="d c23" cx="367.8" cy="306" r="2.9"/>
+<circle class="d c24" cx="375.4" cy="306" r="2.9"/>
+<circle class="d c25" cx="383.0" cy="306" r="2.9"/>
+<circle class="d c26" cx="390.6" cy="306" r="2.9"/>
+<circle class="d c27" cx="398.2" cy="306" r="2.9"/>
+<circle class="d c28" cx="405.8" cy="306" r="2.9"/>
+<circle class="d c29" cx="413.4" cy="306" r="2.9"/>
+<circle class="d c30" cx="421.0" cy="306" r="2.9"/>
+<circle class="d c31" cx="428.6" cy="306" r="2.9"/>
+<circle class="d c32" cx="436.2" cy="306" r="2.9"/>
+<circle class="d c33" cx="443.8" cy="306" r="2.9"/>
+<circle class="d c34" cx="451.4" cy="306" r="2.9"/>
+<circle class="d c35" cx="459.0" cy="306" r="2.9"/>
+<circle class="d c36" cx="466.6" cy="306" r="2.9"/>
+<circle class="d c37" cx="474.2" cy="306" r="2.9"/>
+<circle class="d c38" cx="481.8" cy="306" r="2.9"/>
+<circle class="d c39" cx="489.4" cy="306" r="2.9"/>
+<circle class="d c40" cx="497.0" cy="306" r="2.9"/>
+<circle class="d c41" cx="504.6" cy="306" r="2.9"/>
+<circle class="d c42" cx="512.2" cy="306" r="2.9"/>
+<circle class="d c43" cx="519.8" cy="306" r="2.9"/>
+<circle class="d c44" cx="527.4" cy="306" r="2.9"/>
+<circle class="d c45" cx="535.0" cy="306" r="2.9"/>
+<circle class="d c46" cx="542.6" cy="306" r="2.9"/>
+<circle class="d c47" cx="550.2" cy="306" r="2.9"/>
+<circle class="d c48" cx="557.8" cy="306" r="2.9"/>
+<circle class="d c49" cx="565.4" cy="306" r="2.9"/>
+<circle class="d c50" cx="573.0" cy="306" r="2.9"/>
+<circle class="d c51" cx="580.6" cy="306" r="2.9"/>
+<circle class="d c52" cx="588.2" cy="306" r="2.9"/>
+<circle class="d c53" cx="595.8" cy="306" r="2.9"/>
+<circle class="d c54" cx="603.4" cy="306" r="2.9"/>
+<circle class="d c55" cx="611.0" cy="306" r="2.9"/>
+<circle class="d c56" cx="618.6" cy="306" r="2.9"/>
+<circle class="d c57" cx="626.2" cy="306" r="2.9"/>
+<circle class="d c58" cx="633.8" cy="306" r="2.9"/>
+<circle class="d c59" cx="641.4" cy="306" r="2.9"/>
+<circle class="d c60" cx="649.0" cy="306" r="2.9"/>
+<circle class="d c61" cx="656.6" cy="306" r="2.9"/>
+<circle class="d c62" cx="664.2" cy="306" r="2.9"/>
+<circle class="d c63" cx="671.8" cy="306" r="2.9"/>
+<circle class="d c64" cx="679.4" cy="306" r="2.9"/>
+<circle class="d c65" cx="687.0" cy="306" r="2.9"/>
+<circle class="d c66" cx="694.6" cy="306" r="2.9"/>
+<circle class="d c67" cx="702.2" cy="306" r="2.9"/>
+<circle class="d c68" cx="709.8" cy="306" r="2.9"/>
+<circle class="d c69" cx="717.4" cy="306" r="2.9"/>
+<circle class="d c70" cx="725.0" cy="306" r="2.9"/>
+<circle class="d c71" cx="732.6" cy="306" r="2.9"/>
+<circle cx="740.2" cy="306" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="747.8" cy="306" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="755.4" cy="306" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="763.0" cy="306" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<text x="840" y="311" font-size="14" fill="#eaeef2" text-anchor="end">72 / 72</text>
+<text x="980" y="311" font-size="14" fill="#eaeef2" text-anchor="end">0 alerts</text>
+<text x="40" y="345" font-size="14" fill="#eaeef2">Alpine</text>
+<circle class="d c0" cx="193.0" cy="340" r="2.9"/>
+<circle class="d c1" cx="200.6" cy="340" r="2.9"/>
+<circle class="d c2" cx="208.2" cy="340" r="2.9"/>
+<circle class="d c3" cx="215.8" cy="340" r="2.9"/>
+<circle class="d c4" cx="223.4" cy="340" r="2.9"/>
+<circle class="d c5" cx="231.0" cy="340" r="2.9"/>
+<circle class="d c6" cx="238.6" cy="340" r="2.9"/>
+<circle class="d c7" cx="246.2" cy="340" r="2.9"/>
+<circle class="d c8" cx="253.8" cy="340" r="2.9"/>
+<circle class="d c9" cx="261.4" cy="340" r="2.9"/>
+<circle class="d c10" cx="269.0" cy="340" r="2.9"/>
+<circle class="d c11" cx="276.6" cy="340" r="2.9"/>
+<circle class="d c12" cx="284.2" cy="340" r="2.9"/>
+<circle class="d c13" cx="291.8" cy="340" r="2.9"/>
+<circle class="d c14" cx="299.4" cy="340" r="2.9"/>
+<circle class="d c15" cx="307.0" cy="340" r="2.9"/>
+<circle class="d c16" cx="314.6" cy="340" r="2.9"/>
+<circle class="d c17" cx="322.2" cy="340" r="2.9"/>
+<circle class="d c18" cx="329.8" cy="340" r="2.9"/>
+<circle class="d c19" cx="337.4" cy="340" r="2.9"/>
+<circle class="d c20" cx="345.0" cy="340" r="2.9"/>
+<circle class="d c21" cx="352.6" cy="340" r="2.9"/>
+<circle class="d c22" cx="360.2" cy="340" r="2.9"/>
+<circle class="d c23" cx="367.8" cy="340" r="2.9"/>
+<circle class="d c24" cx="375.4" cy="340" r="2.9"/>
+<circle class="d c25" cx="383.0" cy="340" r="2.9"/>
+<circle class="d c26" cx="390.6" cy="340" r="2.9"/>
+<circle class="d c27" cx="398.2" cy="340" r="2.9"/>
+<circle class="d c28" cx="405.8" cy="340" r="2.9"/>
+<circle class="d c29" cx="413.4" cy="340" r="2.9"/>
+<circle class="d c30" cx="421.0" cy="340" r="2.9"/>
+<circle class="d c31" cx="428.6" cy="340" r="2.9"/>
+<circle class="d c32" cx="436.2" cy="340" r="2.9"/>
+<circle class="d c33" cx="443.8" cy="340" r="2.9"/>
+<circle class="d c34" cx="451.4" cy="340" r="2.9"/>
+<circle class="d c35" cx="459.0" cy="340" r="2.9"/>
+<circle class="d c36" cx="466.6" cy="340" r="2.9"/>
+<circle class="d c37" cx="474.2" cy="340" r="2.9"/>
+<circle class="d c38" cx="481.8" cy="340" r="2.9"/>
+<circle class="d c39" cx="489.4" cy="340" r="2.9"/>
+<circle class="d c40" cx="497.0" cy="340" r="2.9"/>
+<circle class="d c41" cx="504.6" cy="340" r="2.9"/>
+<circle class="d c42" cx="512.2" cy="340" r="2.9"/>
+<circle class="d c43" cx="519.8" cy="340" r="2.9"/>
+<circle class="d c44" cx="527.4" cy="340" r="2.9"/>
+<circle class="d c45" cx="535.0" cy="340" r="2.9"/>
+<circle class="d c46" cx="542.6" cy="340" r="2.9"/>
+<circle class="d c47" cx="550.2" cy="340" r="2.9"/>
+<circle class="d c48" cx="557.8" cy="340" r="2.9"/>
+<circle class="d c49" cx="565.4" cy="340" r="2.9"/>
+<circle class="d c50" cx="573.0" cy="340" r="2.9"/>
+<circle class="d c51" cx="580.6" cy="340" r="2.9"/>
+<circle class="d c52" cx="588.2" cy="340" r="2.9"/>
+<circle class="d c53" cx="595.8" cy="340" r="2.9"/>
+<circle class="d c54" cx="603.4" cy="340" r="2.9"/>
+<circle class="d c55" cx="611.0" cy="340" r="2.9"/>
+<circle class="d c56" cx="618.6" cy="340" r="2.9"/>
+<circle class="d c57" cx="626.2" cy="340" r="2.9"/>
+<circle class="d c58" cx="633.8" cy="340" r="2.9"/>
+<circle class="d c59" cx="641.4" cy="340" r="2.9"/>
+<circle class="d c60" cx="649.0" cy="340" r="2.9"/>
+<circle class="d c61" cx="656.6" cy="340" r="2.9"/>
+<circle class="d c62" cx="664.2" cy="340" r="2.9"/>
+<circle class="d c63" cx="671.8" cy="340" r="2.9"/>
+<circle class="d c64" cx="679.4" cy="340" r="2.9"/>
+<circle class="d c65" cx="687.0" cy="340" r="2.9"/>
+<circle class="d c66" cx="694.6" cy="340" r="2.9"/>
+<circle class="d c67" cx="702.2" cy="340" r="2.9"/>
+<circle cx="709.8" cy="340" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="717.4" cy="340" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="725.0" cy="340" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="732.6" cy="340" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="740.2" cy="340" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="747.8" cy="340" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="755.4" cy="340" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<circle cx="763.0" cy="340" r="2.3" fill="none" stroke="#46586b" stroke-width="1.2"/>
+<text x="840" y="345" font-size="14" fill="#eaeef2" text-anchor="end">68 / 68</text>
+<text x="980" y="345" font-size="14" fill="#eaeef2" text-anchor="end">0 alerts</text>
+<circle cx="46" cy="386" r="4" fill="#e76624"/>
+<text x="58" y="391" font-size="13" fill="#9aa8b6">expected signals present</text>
+<circle cx="236" cy="386" r="3.6" fill="none" stroke="#9aa8b6" stroke-width="1.2"/>
+<text x="248" y="391" font-size="13" fill="#9aa8b6">does not apply there, such as an apt hook on RHEL</text>
+</svg>

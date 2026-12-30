@@ -1,0 +1,239 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 440" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Fleet stacking: thousands of records reduce to two singletons</title>
+<desc id="d">Six hosts in rows, one tile per artifact hash. Hashes shared by all six hosts stack into tall columns. Two orange tiles exist only on web-04: a cron file and a second uid 0 account. 15,122 records become 2,322 hashes shared by every host and 2 seen on one host. The tiles are a schematic sample.</desc>
+<style>
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@keyframes sweep{0%{transform:translateX(0);opacity:0}3%{opacity:1}47%{opacity:1}50%,100%{transform:translateX(702px);opacity:0}}
+.sw{opacity:0;animation:sweep 12s linear infinite}
+@keyframes pulse{0%,52%{transform:scale(1)}56%{transform:scale(1.35)}60%,100%{transform:scale(1)}}
+.hot{transform-box:fill-box;transform-origin:center;animation:pulse 12s ease-out infinite}
+@keyframes call{0%,54%{opacity:0}60%,100%{opacity:1}}
+.call{animation:call 12s ease-out infinite}
+@keyframes s0{0%,3.0%{transform:scaleY(0)}7.0%,100%{transform:scaleY(1)}}.s0{transform-box:fill-box;transform-origin:bottom;animation:s0 12s ease-out infinite}
+@keyframes s1{0%,4.7%{transform:scaleY(0)}8.7%,100%{transform:scaleY(1)}}.s1{transform-box:fill-box;transform-origin:bottom;animation:s1 12s ease-out infinite}
+@keyframes s2{0%,6.4%{transform:scaleY(0)}10.4%,100%{transform:scaleY(1)}}.s2{transform-box:fill-box;transform-origin:bottom;animation:s2 12s ease-out infinite}
+@keyframes s3{0%,8.1%{transform:scaleY(0)}12.1%,100%{transform:scaleY(1)}}.s3{transform-box:fill-box;transform-origin:bottom;animation:s3 12s ease-out infinite}
+@keyframes s4{0%,9.8%{transform:scaleY(0)}13.8%,100%{transform:scaleY(1)}}.s4{transform-box:fill-box;transform-origin:bottom;animation:s4 12s ease-out infinite}
+@keyframes s5{0%,11.5%{transform:scaleY(0)}15.5%,100%{transform:scaleY(1)}}.s5{transform-box:fill-box;transform-origin:bottom;animation:s5 12s ease-out infinite}
+@keyframes s6{0%,13.2%{transform:scaleY(0)}17.2%,100%{transform:scaleY(1)}}.s6{transform-box:fill-box;transform-origin:bottom;animation:s6 12s ease-out infinite}
+@keyframes s7{0%,14.8%{transform:scaleY(0)}18.8%,100%{transform:scaleY(1)}}.s7{transform-box:fill-box;transform-origin:bottom;animation:s7 12s ease-out infinite}
+@keyframes s8{0%,16.5%{transform:scaleY(0)}20.5%,100%{transform:scaleY(1)}}.s8{transform-box:fill-box;transform-origin:bottom;animation:s8 12s ease-out infinite}
+@keyframes s9{0%,18.2%{transform:scaleY(0)}22.2%,100%{transform:scaleY(1)}}.s9{transform-box:fill-box;transform-origin:bottom;animation:s9 12s ease-out infinite}
+@keyframes s10{0%,19.9%{transform:scaleY(0)}23.9%,100%{transform:scaleY(1)}}.s10{transform-box:fill-box;transform-origin:bottom;animation:s10 12s ease-out infinite}
+@keyframes s11{0%,21.6%{transform:scaleY(0)}25.6%,100%{transform:scaleY(1)}}.s11{transform-box:fill-box;transform-origin:bottom;animation:s11 12s ease-out infinite}
+@keyframes s12{0%,23.3%{transform:scaleY(0)}27.3%,100%{transform:scaleY(1)}}.s12{transform-box:fill-box;transform-origin:bottom;animation:s12 12s ease-out infinite}
+@keyframes s13{0%,25.0%{transform:scaleY(0)}29.0%,100%{transform:scaleY(1)}}.s13{transform-box:fill-box;transform-origin:bottom;animation:s13 12s ease-out infinite}
+@keyframes s14{0%,26.7%{transform:scaleY(0)}30.7%,100%{transform:scaleY(1)}}.s14{transform-box:fill-box;transform-origin:bottom;animation:s14 12s ease-out infinite}
+@keyframes s15{0%,28.4%{transform:scaleY(0)}32.4%,100%{transform:scaleY(1)}}.s15{transform-box:fill-box;transform-origin:bottom;animation:s15 12s ease-out infinite}
+@keyframes s16{0%,30.1%{transform:scaleY(0)}34.1%,100%{transform:scaleY(1)}}.s16{transform-box:fill-box;transform-origin:bottom;animation:s16 12s ease-out infinite}
+@keyframes s17{0%,31.8%{transform:scaleY(0)}35.8%,100%{transform:scaleY(1)}}.s17{transform-box:fill-box;transform-origin:bottom;animation:s17 12s ease-out infinite}
+@keyframes s18{0%,33.5%{transform:scaleY(0)}37.5%,100%{transform:scaleY(1)}}.s18{transform-box:fill-box;transform-origin:bottom;animation:s18 12s ease-out infinite}
+@keyframes s19{0%,35.2%{transform:scaleY(0)}39.2%,100%{transform:scaleY(1)}}.s19{transform-box:fill-box;transform-origin:bottom;animation:s19 12s ease-out infinite}
+@keyframes s20{0%,36.8%{transform:scaleY(0)}40.8%,100%{transform:scaleY(1)}}.s20{transform-box:fill-box;transform-origin:bottom;animation:s20 12s ease-out infinite}
+@keyframes s21{0%,38.5%{transform:scaleY(0)}42.5%,100%{transform:scaleY(1)}}.s21{transform-box:fill-box;transform-origin:bottom;animation:s21 12s ease-out infinite}
+@keyframes s22{0%,40.2%{transform:scaleY(0)}44.2%,100%{transform:scaleY(1)}}.s22{transform-box:fill-box;transform-origin:bottom;animation:s22 12s ease-out infinite}
+@keyframes s23{0%,41.9%{transform:scaleY(0)}45.9%,100%{transform:scaleY(1)}}.s23{transform-box:fill-box;transform-origin:bottom;animation:s23 12s ease-out infinite}
+@keyframes s24{0%,43.6%{transform:scaleY(0)}47.6%,100%{transform:scaleY(1)}}.s24{transform-box:fill-box;transform-origin:bottom;animation:s24 12s ease-out infinite}
+@keyframes s25{0%,45.3%{transform:scaleY(0)}49.3%,100%{transform:scaleY(1)}}.s25{transform-box:fill-box;transform-origin:bottom;animation:s25 12s ease-out infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.mv{display:none}}
+</style>
+<rect x="0" y="0" width="1020" height="440" rx="14" fill="#141a21" />
+<text x="40" y="46" font-size="21" fill="#eaeef2" font-weight="650">Same artifact, same hash. Stack the fleet and read what is left.</text>
+<text x="40" y="72" font-size="14" fill="#9aa8b6">A real run on 6 copies of one Ubuntu 24.04 system, with two harmless implants on web-04.</text>
+<text x="40" y="119" font-size="14" fill="#9aa8b6" class="m">web-01</text>
+<rect x="124" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="151" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="178" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="205" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="232" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="259" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="286" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="313" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="340" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="394" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="421" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="448" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="475" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="502" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="529" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="556" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="583" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="610" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="664" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="691" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="718" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="745" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="772" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="799" y="104" width="20" height="20" rx="4" fill="#46586b" />
+<text x="40" y="145" font-size="14" fill="#9aa8b6" class="m">web-02</text>
+<rect x="124" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="151" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="178" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="205" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="232" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="259" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="286" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="313" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="340" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="394" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="421" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="448" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="475" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="502" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="529" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="556" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="583" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="610" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="664" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="691" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="718" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="745" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="772" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="799" y="130" width="20" height="20" rx="4" fill="#46586b" />
+<text x="40" y="171" font-size="14" fill="#9aa8b6" class="m">web-03</text>
+<rect x="124" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="151" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="178" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="205" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="232" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="259" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="286" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="313" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="340" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="394" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="421" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="448" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="475" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="502" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="529" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="556" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="583" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="610" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="664" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="691" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="718" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="745" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="772" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="799" y="156" width="20" height="20" rx="4" fill="#46586b" />
+<text x="40" y="197" font-size="14" fill="#eaeef2" class="m">web-04</text>
+<rect x="124" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="151" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="178" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="205" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="232" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="259" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="286" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="313" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="340" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="367" y="182" width="20" height="20" rx="4" fill="#e76624" class="hot"/>
+<rect x="394" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="421" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="448" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="475" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="502" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="529" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="556" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="583" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="610" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="637" y="182" width="20" height="20" rx="4" fill="#e76624" class="hot"/>
+<rect x="664" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="691" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="718" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="745" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="772" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="799" y="182" width="20" height="20" rx="4" fill="#46586b" />
+<text x="40" y="223" font-size="14" fill="#9aa8b6" class="m">web-05</text>
+<rect x="124" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="151" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="178" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="205" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="232" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="259" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="286" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="313" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="340" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="394" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="421" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="448" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="475" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="502" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="529" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="556" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="583" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="610" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="664" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="691" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="718" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="745" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="772" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="799" y="208" width="20" height="20" rx="4" fill="#46586b" />
+<text x="40" y="249" font-size="14" fill="#9aa8b6" class="m">web-06</text>
+<rect x="124" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="151" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="178" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="205" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="232" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="259" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="286" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="313" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="340" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="394" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="421" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="448" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="475" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="502" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="529" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="556" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="583" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="610" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="664" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="691" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="718" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="745" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="772" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect x="799" y="234" width="20" height="20" rx="4" fill="#46586b" />
+<rect class="sw" x="119" y="96" width="3" height="164" rx="1.5" fill="#eaeef2"/>
+<path d="M40 272H819" stroke="#33404d"/>
+<text x="40" y="346" font-size="14" fill="#9aa8b6" class="m">stacked</text>
+<rect x="124" y="298" width="20" height="54" rx="3" fill="#46586b" class="s0"/>
+<rect x="151" y="298" width="20" height="54" rx="3" fill="#46586b" class="s1"/>
+<rect x="178" y="298" width="20" height="54" rx="3" fill="#46586b" class="s2"/>
+<rect x="205" y="298" width="20" height="54" rx="3" fill="#46586b" class="s3"/>
+<rect x="232" y="298" width="20" height="54" rx="3" fill="#46586b" class="s4"/>
+<rect x="259" y="298" width="20" height="54" rx="3" fill="#46586b" class="s5"/>
+<rect x="286" y="298" width="20" height="54" rx="3" fill="#46586b" class="s6"/>
+<rect x="313" y="298" width="20" height="54" rx="3" fill="#46586b" class="s7"/>
+<rect x="340" y="298" width="20" height="54" rx="3" fill="#46586b" class="s8"/>
+<rect x="367" y="343" width="20" height="9" rx="3" fill="#e76624" class="s9"/>
+<rect x="394" y="298" width="20" height="54" rx="3" fill="#46586b" class="s10"/>
+<rect x="421" y="298" width="20" height="54" rx="3" fill="#46586b" class="s11"/>
+<rect x="448" y="298" width="20" height="54" rx="3" fill="#46586b" class="s12"/>
+<rect x="475" y="298" width="20" height="54" rx="3" fill="#46586b" class="s13"/>
+<rect x="502" y="298" width="20" height="54" rx="3" fill="#46586b" class="s14"/>
+<rect x="529" y="298" width="20" height="54" rx="3" fill="#46586b" class="s15"/>
+<rect x="556" y="298" width="20" height="54" rx="3" fill="#46586b" class="s16"/>
+<rect x="583" y="298" width="20" height="54" rx="3" fill="#46586b" class="s17"/>
+<rect x="610" y="298" width="20" height="54" rx="3" fill="#46586b" class="s18"/>
+<rect x="637" y="343" width="20" height="9" rx="3" fill="#e76624" class="s19"/>
+<rect x="664" y="298" width="20" height="54" rx="3" fill="#46586b" class="s20"/>
+<rect x="691" y="298" width="20" height="54" rx="3" fill="#46586b" class="s21"/>
+<rect x="718" y="298" width="20" height="54" rx="3" fill="#46586b" class="s22"/>
+<rect x="745" y="298" width="20" height="54" rx="3" fill="#46586b" class="s23"/>
+<rect x="772" y="298" width="20" height="54" rx="3" fill="#46586b" class="s24"/>
+<rect x="799" y="298" width="20" height="54" rx="3" fill="#46586b" class="s25"/>
+<path d="M124 353H819" stroke="#33404d"/>
+<g class="call">
+<path d="M377 358V386M647 358V386" stroke="#e76624" stroke-width="2"/>
+<text x="377" y="404" font-size="14" fill="#eaeef2" class="m" text-anchor="middle">/etc/cron.d/cache-refresh</text>
+<text x="377" y="424" font-size="13" fill="#9aa8b6" text-anchor="middle">on 1 host</text>
+<text x="647" y="404" font-size="14" fill="#eaeef2" class="m" text-anchor="middle">support:x:0:0 in /etc/passwd</text>
+<text x="647" y="424" font-size="13" fill="#9aa8b6" text-anchor="middle">on 1 host</text>
+</g>
+<text x="856" y="138" font-size="34" fill="#eaeef2" font-weight="700">15,122</text>
+<text x="856" y="160" font-size="13" fill="#9aa8b6">records collected</text>
+<text x="856" y="230" font-size="34" fill="#eaeef2" font-weight="700">2,322</text>
+<text x="856" y="252" font-size="13" fill="#9aa8b6">hashes on all 6 hosts</text>
+<text x="856" y="322" font-size="34" fill="#eaeef2" font-weight="700">2</text>
+<text x="856" y="344" font-size="13" fill="#9aa8b6">hashes on one host</text>
+<rect x="840" y="296" width="5" height="50" rx="2" fill="#e76624" />
+</svg>

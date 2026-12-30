@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them recorded the packaged wrapper and raised nothing.
 - Files are read with `O_NOATIME` when permitted.
 - Peak memory is about a fifth lower.
+- README rewritten around a real run, with new animated diagrams.
+- Report scaling measured again: 1,000 hosts take 22 s and 3.9 GB in the Go
+  report, 7 s and 2.0 GB in DuckDB. The ceiling warning says so.
 - Go 1.27.5 builds the CI and release binaries (was 1.23), and building from
   source needs Go 1.26 or later. Binaries now need Linux 3.2 or later, so
   RHEL/CentOS 6 (2.6.32) is no longer supported.

@@ -94,7 +94,7 @@ schema is documented in `internal/core/record.go`, summarised here:
 | Envelope | `schema_v`, `host_id`, `host_meta.{hostname_hash, os_id, os_version, kernel, arch}`, `collected_at`, `agent_version`, `agent_commit` |
 | Artifact identity | `module` (which collector), `site_class` (where in the persistence taxonomy), `locus` (the filesystem path), `mitre` (MITRE ATT&CK technique IDs) |
 | Content | `content_sha256` (raw bytes), `content_norm_sha256` (canonical form for stacking), `content_snippet` (first 256 chars) |
-| Resolved target | `exec_target`, `exec_target_sha256`, `exec_target_pkg`, `exec_target_pkg_status` (managed / orphan / non_package_path) |
+| Resolved target | `exec_target`, `exec_target_sha256`, `exec_target_pkg`, `exec_target_pkg_status` (owned / orphan / error; absent when unknown) |
 | File metadata | `owner_uid`, `owner_gid`, `mode`, `mtime`, `ctime`, `atime`, `size` |
 | Detection signals | `signals[]` — a list of named conditions the agent observed (e.g. `interpreter_in_tmp`, `world_writable`, `non_package_path`) |
 | Errors | `errors[]` — per-field error envelopes when a read or parse failed; the rest of the record is still emitted |
